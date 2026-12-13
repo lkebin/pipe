@@ -183,10 +183,32 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
 
     // MARK: - Software keyboard (UIKeyInput)
 
+    private lazy var accessory: KeyAccessoryView = {
+        let bar = KeyAccessoryView(frame: CGRect(x: 0, y: 0, width: bounds.width, height: 44))
+        bar.terminalEncoder = { [weak self] key, mods in self?.terminal.encodeKey(key, modifiers: mods) ?? [] }
+        bar.onKey = { [weak self] bytes in self?.onInput?(bytes) }
+        bar.onModifiersChanged = { [weak self] mods in self?.accessoryModifiers = mods }
+        return bar
+    }()
+    private var accessoryModifiers: KeyModifiers = []
+
+    override var inputAccessoryView: UIView? { accessory }
+
     var hasText: Bool { true }
 
     func insertText(_ text: String) {
-        let mapped = text.replacingOccurrences(of: "\n", with: "\r")
+        var mapped = text.replacingOccurrences(of: "\n", with: "\r")
+        // Apply sticky Ctrl/Alt from the accessory bar.
+        if accessoryModifiers.contains(.ctrl), let scalar = mapped.unicodeScalars.first,
+           mapped.count == 1, scalar.value >= 0x40, scalar.value <= 0x7e {
+            onInput?([UInt8(scalar.value & 0x1f)])
+            accessory.clearSticky()
+            return
+        }
+        if accessoryModifiers.contains(.alt) {
+            mapped = "\u{1b}" + mapped
+            accessory.clearSticky()
+        }
         onInput?(terminal.encodeText(mapped))
     }
 

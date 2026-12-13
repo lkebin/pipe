@@ -165,6 +165,25 @@ final class MuxUITests: XCTestCase {
         XCTAssertTrue(terminal.exists)
     }
 
+    func testAccessoryBar() throws {
+        let terminal = waitForTerminal()
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard should appear")
+        // Accessory keys present.
+        XCTAssertTrue(app.buttons["esc"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["ctrl"].exists)
+        XCTAssertTrue(app.buttons["↑"].exists)
+        XCTAssertTrue(app.buttons["→"].exists)
+        // Press arrow up + esc (should send encoded bytes without crashing).
+        app.buttons["↑"].tap()
+        app.buttons["esc"].tap()
+        // Sticky ctrl toggles.
+        app.buttons["ctrl"].tap()
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = "accessory-bar"; a.lifetime = .keepAlways; add(a)
+        XCTAssertTrue(terminal.exists)
+    }
+
     func testTypeIntoTerminal() throws {
         let terminal = waitForTerminal()
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
