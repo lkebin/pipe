@@ -11,7 +11,23 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
     /// User input and terminal pty replies; both go back to the pane.
     var onInput: (([UInt8]) -> Void)?
     /// Viewport size changed (cols, rows); host reports it to tmux.
+    /// nil for panes inside a window container (window-level resize is separate).
     var onResize: ((Int, Int) -> Void)?
+    /// Tap to focus this pane.
+    var onTap: (() -> Void)?
+
+    /// Shared cell metrics so window containers can position panes consistently.
+    static let cellWidth: CGFloat = {
+        let ct = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular) as CTFont
+        var glyph = CTFontGetGlyphWithName(ct, "M" as CFString)
+        var advance = CGSize.zero
+        CTFontGetAdvancesForGlyphs(ct, .horizontal, &glyph, &advance, 1)
+        return advance.width > 0 ? advance.width : 8
+    }()
+    static let cellHeight: CGFloat = {
+        let ct = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular) as CTFont
+        return ceil(CTFontGetAscent(ct) + CTFontGetDescent(ct) + CTFontGetLeading(ct))
+    }()
 
     private let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
     private lazy var boldFont = UIFont.monospacedSystemFont(ofSize: 14, weight: .bold)
@@ -37,7 +53,10 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    @objc private func focus() { becomeFirstResponder() }
+    @objc private func focus() {
+        becomeFirstResponder()
+        onTap?()
+    }
 
     override var canBecomeFirstResponder: Bool { true }
 
@@ -50,13 +69,10 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
     // MARK: - Metrics & layout
 
     private func computeMetrics() {
+        cellWidth = Self.cellWidth
+        cellHeight = Self.cellHeight
         let ct = font as CTFont
-        var glyph = CTFontGetGlyphWithName(ct, "M" as CFString)
-        var advance = CGSize.zero
-        CTFontGetAdvancesForGlyphs(ct, .horizontal, &glyph, &advance, 1)
-        cellWidth = advance.width > 0 ? advance.width : 8
         ascent = ceil(CTFontGetAscent(ct))
-        cellHeight = ceil(CTFontGetAscent(ct) + CTFontGetDescent(ct) + CTFontGetLeading(ct))
     }
 
     override func layoutSubviews() {

@@ -1,3 +1,4 @@
+import MuxCore
 import SwiftUI
 
 struct RootView: View {
@@ -66,18 +67,83 @@ struct ConnectView: View {
 
 struct TerminalScreen: View {
     @EnvironmentObject private var model: SessionModel
+    @State private var showRename = false
+    @State private var renameText = ""
 
     var body: some View {
-        TerminalViewBridge(model: model)
+        VStack(spacing: 0) {
+            windowTabBar
+            PaneContainerBridge(
+                panes: model.currentWindow?.panes ?? [],
+                focusedPaneID: model.focusedPaneID ?? model.currentWindow?.activePaneID,
+                model: model
+            )
             .ignoresSafeArea(.container, edges: .bottom)
-            .navigationTitle(model.windowTitle.isEmpty ? model.sessionName : model.windowTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Disconnect") {
+        }
+        .navigationTitle(model.sessionName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("New Window", systemImage: "plus.rectangle.on.rectangle") { model.newWindow() }
+                    Button("Split Right", systemImage: "rectangle.split.2x1") { model.splitPane(horizontal: true) }
+                    Button("Split Down", systemImage: "rectangle.split.1x2") { model.splitPane(horizontal: false) }
+                    Divider()
+                    Button("Rename Window…", systemImage: "pencil") {
+                        renameText = model.currentWindow?.name ?? ""
+                        showRename = true
+                    }
+                    Button("Close Pane", systemImage: "xmark.square", role: .destructive) { model.closePane() }
+                    Button("Close Window", systemImage: "trash", role: .destructive) { model.closeWindow() }
+                    Divider()
+                    Button("Disconnect", systemImage: "power", role: .destructive) {
                         Task { await model.disconnect() }
                     }
+                } label: {
+                    Image(systemName: "plus.circle")
                 }
             }
+        }
+        .alert("Rename Window", isPresented: $showRename) {
+            TextField("Name", text: $renameText)
+                .textInputAutocapitalization(.never)
+            Button("Rename") { model.renameWindow(renameText) }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var windowTabBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(model.windows) { window in
+                    Button {
+                        model.selectWindow(window.id)
+                    } label: {
+                        HStack(spacing: 4) {
+                            if window.panes.contains(where: { $0.hasActivity }) {
+                                Circle()
+                                    .fill(.orange)
+                                    .frame(width: 6, height: 6)
+                            }
+                            Text("\(window.index): \(window.name)")
+                                .font(.footnote.monospaced())
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(window.id == model.currentWindowID
+                                      ? Color.accentColor.opacity(0.25)
+                                      : Color.gray.opacity(0.12))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+        }
+        .background(Color(.systemBackground))
     }
 }

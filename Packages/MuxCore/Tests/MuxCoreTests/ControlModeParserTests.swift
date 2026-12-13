@@ -214,4 +214,19 @@ final class ControlModeParserTests: XCTestCase {
         let events = parser.feed(Array("tial\n".utf8))
         XCTAssertEqual(events, [.notification(.output(pane: "%0", bytes: Array("partial".utf8)))])
     }
+
+    func testRawEscInsideResponseBlockPreserved() {
+        // capture-pane -e returns raw ESC bytes inside output blocks; they are
+        // content, not DCS wrapper syntax.
+        var bytes = Array("%begin 100 1 1\n".utf8)
+        bytes.append(contentsOf: [0x1B, 0x5B, 0x31, 0x6D])  // ESC [ 1 m
+        bytes.append(contentsOf: Array("bold\n".utf8))
+        bytes.append(contentsOf: Array("%end 100 1 1\n".utf8))
+        var parser = ControlModeParser()
+        let events = parser.feed(bytes)
+        XCTAssertEqual(events, [
+            .response(CommandResponse(time: 100, number: 1, flags: 1,
+                                      lines: ["\u{1b}[1mbold"], isError: false)),
+        ])
+    }
 }

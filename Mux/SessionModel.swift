@@ -3,9 +3,8 @@ import Foundation
 import MuxCore
 import SwiftUI
 
-/// Owns the SSH transport + tmux control client for one connection.
-/// M1: renders a single pane (the first one that produces output); multi-pane
-/// native layout arrives in M2.
+/// Owns one SSH connection: transport, control client, tmux state model,
+/// and per-pane output routing. M2: multi-window/pane with native layout.
 @MainActor
 final class SessionModel: ObservableObject {
     enum State: Equatable {
@@ -21,18 +20,30 @@ final class SessionModel: ObservableObject {
     @Published var username = ""
     @Published var password = ""
     @Published var sessionName = "mux"
-    @Published var windowTitle = ""
-    @Published var activePane: String?
 
-    /// Set by the terminal bridge; feeds raw pane bytes into SwiftTerm.
-    var terminalFeed: (([UInt8]) -> Void)?
+    // Published tmux state (mirrored from TmuxStateModel on each change).
+    @Published var windows: [TmuxWindowInfo] = []
+    @Published var currentWindowID: String?
+    @Published var focusedPaneID: String?
+
+    /// Per-pane output feeds, registered by pane views.
+    private var paneFeeds: [String: ([UInt8]) -> Void] = [:]
 
     private var transport: CitadelSSHTransport?
     private var client: TmuxControlClient?
+    private var stateModel: TmuxStateModel?
     private var notificationTask: Task<Void, Never>?
+    private var stateTask: Task<Void, Never>?
+    /// Our tmux client name; %client-detached is broadcast for ALL clients,
+    /// so only react when it names us.
+    private var myClientName: String?
 
     var canConnect: Bool {
         !host.isEmpty && !username.isEmpty && !password.isEmpty && state != .connecting
+    }
+
+    var currentWindow: TmuxWindowInfo? {
+        windows.first { $0.id == currentWindowID }
     }
 
     /// Dev convenience: `SIMCTL_CHILD_MUX_HOST=… simctl launch` auto-connects.
@@ -60,14 +71,24 @@ final class SessionModel: ObservableObject {
             self.transport = transport
             self.client = client
 
+            let stateModel = TmuxStateModel(client: client)
+            self.stateModel = stateModel
+
             notificationTask = Task { [weak self] in
                 for await notification in await client.notifications {
+                    // Single consumer: forward to the state model, then route output.
+                    await self?.stateModel?.handle(notification)
                     self?.handle(notification)
                 }
             }
+            stateTask = Task { [weak self] in
+                for await _ in await stateModel.changes {
+                    self?.refreshState()
+                }
+            }
 
-            // Attach to the session, creating it if absent.
             try await client.start(launchCommand: "tmux -CC new-session -A -s \(sessionName)")
+            myClientName = try? await client.send(command: "display-message -p '#{client_name}'").lines.first
             state = .connected
         } catch {
             state = .failed(String(describing: error))
@@ -80,11 +101,31 @@ final class SessionModel: ObservableObject {
         state = .idle
     }
 
+    // MARK: - Pane feed registry
+
+    func registerPaneFeed(_ paneID: String, feed: @escaping ([UInt8]) -> Void) {
+        paneFeeds[paneID] = feed
+    }
+
+    func unregisterPaneFeed(_ paneID: String) {
+        paneFeeds[paneID] = nil
+    }
+
+    /// Initial screen content for a newly attached pane view.
+    func capturePane(_ paneID: String) async -> String? {
+        try? await client?.capturePane(pane: paneID)
+    }
+
+    // MARK: - Input
+
     func sendInput(_ bytes: [UInt8]) {
-        guard let client, let pane = activePane else { return }
+        guard let client else { return }
+        let pane = focusedPaneID ?? currentWindow?.activePaneID
+        guard let pane else { return }
         Task { try? await client.sendKeys(pane: pane, bytes: bytes) }
     }
 
+    /// Window-level size report: SSH window-change + tmux client size.
     func resize(cols: Int, rows: Int) {
         guard let transport, let client, cols > 0, rows > 0 else { return }
         Task {
@@ -93,36 +134,105 @@ final class SessionModel: ObservableObject {
         }
     }
 
+    // MARK: - Focus & navigation
+
+    func focusPane(_ paneID: String) {
+        focusedPaneID = paneID
+        Task {
+            try? await stateModel?.selectPane(paneID)
+            await stateModel?.clearActivity(pane: paneID)
+        }
+    }
+
+    func selectWindow(_ windowID: String) {
+        focusedPaneID = nil
+        Task { try? await stateModel?.selectWindow(windowID) }
+    }
+
+    func selectAdjacentWindow(_ direction: Int) {
+        guard let current = currentWindowID,
+              let i = windows.firstIndex(where: { $0.id == current }) else { return }
+        let next = windows[(i + direction + windows.count) % windows.count]
+        selectWindow(next.id)
+    }
+
+    // MARK: - Management
+
+    func newWindow() {
+        Task { try? await stateModel?.newWindow() }
+    }
+
+    func splitPane(horizontal: Bool) {
+        guard let pane = focusedPaneID ?? currentWindow?.activePaneID else { return }
+        Task { try? await stateModel?.splitPane(horizontal: horizontal, targetPane: pane) }
+    }
+
+    func closePane() {
+        guard let pane = focusedPaneID ?? currentWindow?.activePaneID else { return }
+        focusedPaneID = nil
+        Task { try? await stateModel?.killPane(pane) }
+    }
+
+    func closeWindow() {
+        guard let window = currentWindowID else { return }
+        focusedPaneID = nil
+        Task { try? await stateModel?.closeWindow(window) }
+    }
+
+    func renameWindow(_ name: String) {
+        guard let window = currentWindowID, !name.isEmpty else { return }
+        Task { try? await stateModel?.renameWindow(window, name: name) }
+    }
+
     // MARK: - Internals
 
     private func handle(_ notification: ControlNotification) {
         switch notification {
         case .output(let pane, let bytes):
-            if activePane == nil { activePane = pane }
-            if pane == activePane { terminalFeed?(bytes) }
+            paneFeeds[pane]?(bytes)
         case .windowPaneChanged(_, let pane):
-            // M2: redraw the newly active pane via capture-pane.
-            activePane = pane
-        case .windowRenamed(_, let name):
-            windowTitle = name
-        case .sessionChanged(_, let name):
-            sessionName = name
+            if focusedPaneID == nil { focusedPaneID = pane }
         case .exit(let reason):
             state = .failed("tmux exited: \(reason ?? "unknown reason")")
-        case .clientDetached:
-            state = .failed("Detached by another client")
+        case .clientDetached(let client):
+            if client == myClientName {
+                state = .failed("Detached by another client")
+            }
         default:
             break
+        }
+    }
+
+    private func refreshState() {
+        guard let stateModel else { return }
+        Task {
+            let windows = await stateModel.windows
+            let current = await stateModel.currentWindowID
+            let name = await stateModel.sessionName
+            self.windows = windows
+            self.currentWindowID = current
+            if !name.isEmpty { self.sessionName = name }
+            if let focused = self.focusedPaneID,
+               !(windows.first { $0.id == current }?.panes.contains { $0.id == focused } ?? false) {
+                self.focusedPaneID = nil
+            }
         }
     }
 
     private func teardown() async {
         notificationTask?.cancel()
         notificationTask = nil
+        stateTask?.cancel()
+        stateTask = nil
+        await stateModel?.stop()
+        stateModel = nil
         await client?.stop()
         client = nil
         transport = nil
-        activePane = nil
-        terminalFeed = nil
+        paneFeeds.removeAll()
+        myClientName = nil
+        windows = []
+        currentWindowID = nil
+        focusedPaneID = nil
     }
 }

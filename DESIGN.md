@@ -69,8 +69,15 @@ SSHTerminalTransport 协议 ← CitadelSSHTransport（withPTY 双向流）
 - **M1 walking skeleton** ✅：脚手架 + SSH 连接 + control mode 解析 + attach 单 pane 渲染/输入
 - **M1.5 仿真层迁移** ✅：官方 libghostty-vt + 自研 CoreText 渲染，移除 SwiftTerm；
   本地测试服务器（tools/TestServer，Citadel SSH + 真 PTY 跑真 tmux）模拟器端到端验证通过
-- **M2**：多 window/pane 原生布局 + 完整管理操作 + 尺寸自适应
+- **M2** ✅：多 window/pane 原生布局（tmux layout 解析 + pane 容器）+ window 标签栏 +
+  管理操作（新建/拆分/关闭/重命名）+ 焦点边框 + activity 指示；模拟器端到端验证
+  （拆分/新建 window/重命名均从 Mac 侧驱动验证同步）
 - **M3**：自动重连、Keychain/host 管理 UI、键盘辅助条、iPad 适配打磨
+
+### M2 已知瑕疵（待修）
+
+- 初始 capture-pane 内容重排时可能残留旧提示符行；偶发首个 ESC 丢失（实时 %output 渲染正常）
+- 滑动切换 window / 点按焦点已接线，待交互验证
 
 ## 已知风险
 

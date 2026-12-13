@@ -79,43 +79,46 @@ public struct ControlModeParser {
     public mutating func feed(_ bytes: some Sequence<UInt8>) -> [ControlModeEvent] {
         var events: [ControlModeEvent] = []
         for byte in bytes {
-            guard let byte = stripDCS(byte) else { continue }
-            if byte == 0x0A {
-                var line = buffer
-                buffer.removeAll(keepingCapacity: true)
-                if line.last == 0x0D { line.removeLast() }
-                if let event = handleLine(String(decoding: line, as: UTF8.self)) {
-                    events.append(event)
+            for byte in stripDCS(byte) {
+                if byte == 0x0A {
+                    var line = buffer
+                    buffer.removeAll(keepingCapacity: true)
+                    if line.last == 0x0D { line.removeLast() }
+                    if let event = handleLine(String(decoding: line, as: UTF8.self)) {
+                        events.append(event)
+                    }
+                } else {
+                    buffer.append(byte)
                 }
-            } else {
-                buffer.append(byte)
             }
         }
         return events
     }
 
     /// Swallow the DCS wrapper; return bytes that belong to the protocol stream.
-    private mutating func stripDCS(_ byte: UInt8) -> UInt8? {
+    /// Raw ESC bytes inside output blocks (e.g. `capture-pane -e` results) must
+    /// pass through: only `ESC P` opens the wrapper.
+    private mutating func stripDCS(_ byte: UInt8) -> [UInt8] {
         switch dcs {
         case .none:
-            if byte == 0x1B { dcs = .esc; return nil }
-            return byte
+            if byte == 0x1B { dcs = .esc; return [] }
+            return [byte]
         case .esc:
-            if byte == 0x50 { dcs = .header; return nil }   // ESC P
+            if byte == 0x50 { dcs = .header; return [] }   // ESC P
             dcs = .none
-            return byte
+            return [0x1B, byte]
         case .header:
             // DCS header ends at the first final byte (0x40–0x7E), here 'p'.
             if byte >= 0x40 && byte <= 0x7E { dcs = .body }
-            return nil
+            return []
         case .body:
-            if byte == 0x1B { dcs = .bodyEsc; return nil }
-            if byte == 0x9C { dcs = .none; return nil }     // 8-bit ST
-            return byte
+            if byte == 0x1B { dcs = .bodyEsc; return [] }
+            if byte == 0x9C { dcs = .none; return [] }     // 8-bit ST
+            return [byte]
         case .bodyEsc:
             dcs = .none
-            if byte == 0x5C { return nil }                  // ESC \ = ST
-            return byte
+            if byte == 0x5C { return [] }                  // ESC \ = ST
+            return [byte]
         }
     }
 
