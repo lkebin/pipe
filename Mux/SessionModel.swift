@@ -1,4 +1,5 @@
 import CitadelTransport
+import Crypto
 import Foundation
 import MuxCore
 import MuxTerminal
@@ -51,6 +52,7 @@ final class SessionModel: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempts = 0
     private var tearingDown = false
+    private var connectAuth: SSHAuthentication = .password(username: "", password: "")
     private var lifecycleObservers: [NSObjectProtocol] = []
 
     private var myClientName: String?
@@ -116,6 +118,7 @@ final class SessionModel: ObservableObject {
         username = env["MUX_USER"] ?? "test"
         password = env["MUX_PASSWORD"] ?? "test"
         sessionName = env["MUX_SESSION"] ?? "mux"
+        connectAuth = .password(username: username, password: password)
         await connect()
     }
 
@@ -129,7 +132,7 @@ final class SessionModel: ObservableObject {
             try await transport.connect(
                 host: host,
                 port: Int(port) ?? 22,
-                authentication: .password(username: username, password: password)
+                authentication: connectAuth
             )
             let client = TmuxControlClient(transport: transport)
             self.transport = transport
@@ -164,6 +167,29 @@ final class SessionModel: ObservableObject {
             state = .failed(String(describing: error))
             await teardown()
         }
+    }
+
+    /// Connect using a saved host, loading its secret from the Keychain.
+    func connect(to host: SavedHost, store: HostStore) async {
+        self.host = host.host
+        self.port = String(host.port)
+        self.username = host.username
+        self.sessionName = host.sessionName
+        let secret = store.secret(for: host) ?? ""
+        switch host.auth {
+        case .password:
+            self.password = secret
+            connectAuth = .password(username: host.username, password: secret)
+        case .key:
+            if let data = Data(base64Encoded: secret),
+               let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: data) {
+                connectAuth = .ed25519(username: host.username, privateKey: key)
+            } else {
+                state = .failed("Invalid private key")
+                return
+            }
+        }
+        await connect()
     }
 
     func disconnect() async {

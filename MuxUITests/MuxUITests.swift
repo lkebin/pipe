@@ -184,6 +184,32 @@ final class MuxUITests: XCTestCase {
         XCTAssertTrue(terminal.exists)
     }
 
+    func testHostManagement() throws {
+        // Relaunch without auto-connect env; a host is pre-seeded in hosts.json
+        // (scripts seed it). Verify connect-from-saved-host + persistence.
+        app.terminate()
+        app.launchEnvironment = ["MUX_SEED_HOST": "1"]
+        app.launch()
+        Thread.sleep(forTimeInterval: 2.0)
+
+        let row = app.buttons["hostRow-11111111-1111-1111-1111-111111111111"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "saved host should be listed")
+        row.tap()
+
+        let terminal = app.otherElements["terminalContainer"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 20), "should connect from saved host")
+        let mid = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        mid.name = "connected-from-host"; mid.lifetime = .keepAlways; add(mid)
+
+        // Persistence: relaunch, host still listed.
+        app.terminate()
+        app.launchEnvironment = ["MUX_SEED_HOST": "1"]
+        app.launch()
+        XCTAssertTrue(app.buttons["hostRow-11111111-1111-1111-1111-111111111111"].firstMatch.waitForExistence(timeout: 10))
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = "host-list"; a.lifetime = .keepAlways; add(a)
+    }
+
     func testTypeIntoTerminal() throws {
         let terminal = waitForTerminal()
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()

@@ -25,6 +25,16 @@ tmux rename-window -t "$session" "editor" 2>/dev/null || true
 tmux send-keys -t "$session":1.0 "echo PANE_ZERO_MARKER" Enter
 tmux send-keys -t "$session":1.1 "echo PANE_ONE_MARKER" Enter
 
+# Seed a saved host for the host-management test (test server accepts any password).
+CONTAINER=$(xcrun simctl get_app_container booted cn.liukebin.mux data 2>/dev/null || true)
+if [ -n "$CONTAINER" ]; then
+  SUP="$CONTAINER/Library/Application Support"
+  mkdir -p "$SUP"
+  cat > "$SUP/hosts.json" <<'JSON'
+[{"id":"11111111-1111-1111-1111-111111111111","name":"Local Test","host":"127.0.0.1","port":2222,"username":"test","sessionName":"uitest","auth":"password"}]
+JSON
+fi
+
 # 3. Generate project + run UI tests.
 xcodegen generate >/dev/null
 echo "==> running UI tests on $sim"
