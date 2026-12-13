@@ -52,6 +52,23 @@ final class ControlModeDCSTests: XCTestCase {
         ])
     }
 
+    func testContentESCInsideDCSBodyPreserved() {
+        // capture-pane -e SGR sequences inside the DCS wrapper must keep their ESC.
+        var bytes: [UInt8] = [0x1B, 0x50]
+        bytes.append(contentsOf: Array("1000p".utf8))
+        bytes.append(contentsOf: Array("%begin 100 1 1\n".utf8))
+        bytes.append(contentsOf: [0x1B, 0x5B, 0x31, 0x6D])  // ESC [ 1 m
+        bytes.append(contentsOf: Array("bold\n".utf8))
+        bytes.append(contentsOf: Array("%end 100 1 1\n".utf8))
+        bytes.append(contentsOf: [0x1B, 0x5C])
+        var parser = ControlModeParser()
+        let events = parser.feed(bytes)
+        XCTAssertEqual(events, [
+            .response(CommandResponse(time: 100, number: 1, flags: 1,
+                                      lines: ["\u{1b}[1mbold"], isError: false)),
+        ])
+    }
+
     func testIncrementalDCSByteByByte() {
         var wrapped: [UInt8] = [0x1B, 0x50]
         wrapped.append(contentsOf: Array("1000p".utf8))

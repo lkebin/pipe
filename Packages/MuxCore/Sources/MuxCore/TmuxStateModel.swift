@@ -260,6 +260,13 @@ public actor TmuxStateModel {
         _ = try await client.send(command: "resize-pane -Z -t \(paneID)")
     }
 
+    /// Select AND zoom a pane in one command. Unlike resize-pane -Z, this
+    /// switches the zoom directly when another pane is zoomed (no intermediate
+    /// unzoom), so the display does not flicker through the split layout.
+    public func zoomPane(_ paneID: String) async throws {
+        _ = try await client.send(command: "select-pane -Z -t \(paneID)")
+    }
+
     /// tmux double-quote escaping for user-provided arguments.
     static func quote(_ s: String) -> String {
         var out = "\""

@@ -169,15 +169,9 @@ final class SessionModel: ObservableObject {
             Task { @MainActor in self?.sendInput(bytes, to: paneID) }
         }
         paneTerminals[paneID] = term
-        // Seed once with the pane's current screen as PLAIN text (no -e escapes):
-        // fills idle panes (otherwise blank) without injecting cursor-positioning
-        // sequences that conflict with resize/live output (which caused residual).
-        Task {
-            if let content = try? await self.client?.capturePane(pane: paneID, includeEscapes: false) {
-                term.feed(Array((content.replacingOccurrences(of: "\n", with: "\r\n") + "\r\n").utf8))
-                self.paneRedraws[paneID]?()
-            }
-        }
+        // No static capture seed: a snapshot conflicts with the live cursor
+        // position (duplicate prompts). Content arrives via live %output; tmux
+        // redraws the pane into the stream when it is zoomed/resized on show.
         return term
     }
 
@@ -325,15 +319,11 @@ final class SessionModel: ObservableObject {
         guard window.panes.count > 1 else { return }
         zoomBusy = true
         defer { zoomBusy = false }
-        try? await stateModel.selectPane(target)
-        // When zoomed on a different pane, the first -Z unzooms; the second zooms.
-        if window.isZoomed {
-            try? await stateModel.toggleZoom(target)
-        }
-        try? await stateModel.toggleZoom(target)
+        // One command selects + zooms (switches zoom directly, no flicker).
+        try? await stateModel.zoomPane(target)
         zoomedWindows.insert(window.id)
-        // After the zoom/resize settles, re-sync the pane from tmux's current
-        // screen (reset + plain capture) so the view is complete and clean.
+        // Single clean refresh from tmux's current screen after the zoom settles
+        // (reset + plain capture, CRLF). Avoids seed/live cursor mismatch.
         resyncPane(target)
     }
 
@@ -344,17 +334,19 @@ final class SessionModel: ObservableObject {
         guard let term = paneTerminals[paneID] else { return }
         Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
-            guard let content = try? await self.client?.capturePane(pane: paneID, includeEscapes: false) else { return }
-            // Align terminal to the pane's exact tmux dimensions before refilling.
+            // -e preserves colors/cursor; reset + exact pane dims make it reproduce
+            // tmux's screen faithfully (no residual, no color loss).
+            guard let content = try? await self.client?.capturePane(pane: paneID, includeEscapes: true) else { return }
             if let pane = self.currentWindow?.panes.first(where: { $0.id == paneID }),
                let l = pane.layout {
                 term.resize(cols: l.width, rows: l.height,
                             cellWidthPx: Int(GhosttyTerminalView.cellWidth),
                             cellHeightPx: Int(GhosttyTerminalView.cellHeight))
             }
-            term.feed(Array("\u{1b}c".utf8))
+            term.feed(Array("\u{1b}[2J\u{1b}[H".utf8))
             term.feed(Array((content.replacingOccurrences(of: "\n", with: "\r\n") + "\r\n").utf8))
             self.paneRedraws[paneID]?()
+            self.objectWillChange.send()   // force SwiftUI updateUIView -> redrawAll
         }
     }
 

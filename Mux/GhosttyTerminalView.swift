@@ -57,6 +57,12 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
         onTap?()
     }
 
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        if !isFirstResponder { becomeFirstResponder() }
+        onTap?()
+    }
+
     override var canBecomeFirstResponder: Bool { true }
 
     /// Redraw from the (model-owned, continuously fed) terminal.

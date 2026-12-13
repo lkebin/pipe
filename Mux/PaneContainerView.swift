@@ -82,6 +82,10 @@ final class PaneContainerView: UIView {
         }
     }
 
+    func redrawAll() {
+        for view in paneViews.values { view.redraw() }
+    }
+
     private func updateBorders() {
         // Focus border only helps when several panes share the screen; a lone
         // full-screen pane needs no outline.
@@ -124,5 +128,6 @@ struct PaneContainerBridge: UIViewRepresentable {
         view.focusedPaneID = focusedPaneID
         view.accessibilityIdentifier = "terminalContainer"
         view.accessibilityValue = singlePaneID ?? "map"
+        view.redrawAll()
     }
 }
