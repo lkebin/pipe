@@ -40,14 +40,13 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
     private var lastCols = 0
     private var lastRows = 0
 
-    init() {
-        terminal = try! VTerminal(cols: 80, rows: 24)
+    init(terminal: VTerminal) {
+        self.terminal = terminal
         super.init(frame: .zero)
         backgroundColor = .black
         isOpaque = true
         contentMode = .redraw
         computeMetrics()
-        terminal.onWritePty = { [weak self] bytes in self?.onInput?(bytes) }
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(focus)))
     }
 
@@ -60,9 +59,8 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
 
     override var canBecomeFirstResponder: Bool { true }
 
-    /// Feed raw pane output.
-    func feed(_ bytes: [UInt8]) {
-        terminal.feed(bytes)
+    /// Redraw from the (model-owned, continuously fed) terminal.
+    func redraw() {
         setNeedsDisplay()
     }
 

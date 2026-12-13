@@ -108,6 +108,24 @@ final class MuxUITests: XCTestCase {
         add(attach)
     }
 
+    func testPaneSwitchResidual() throws {
+        let terminal = waitForTerminal()
+        XCTAssertTrue(app.buttons["paneChip-1"].waitForExistence(timeout: 5))
+        func snap(_ name: String) {
+            Thread.sleep(forTimeInterval: 1.0)
+            let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            a.name = name; a.lifetime = .keepAlways; add(a)
+        }
+        // Switch between panes (content pre-seeded by scripts/run_ui_tests.sh);
+        // each pane must show only its own content, no residual fragments.
+        snap("0-initial")
+        app.buttons["paneChip-1"].tap(); snap("1-pane1")
+        app.buttons["paneChip-0"].tap(); snap("2-pane0")
+        app.buttons["paneChip-1"].tap(); snap("3-pane1again")
+        terminal.swipeRight(); snap("4-swipeR-pane0")
+        XCTAssertTrue(terminal.exists)
+    }
+
     func testTypeIntoTerminal() throws {
         let terminal = waitForTerminal()
         terminal.tap()

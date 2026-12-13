@@ -1,4 +1,5 @@
 import MuxCore
+import MuxTerminal
 import SwiftUI
 import UIKit
 
@@ -16,9 +17,9 @@ final class PaneContainerView: UIView {
     var onPaneTap: ((String) -> Void)?
     var onPaneInput: ((String, [UInt8]) -> Void)?
     var onSwipe: ((Int) -> Void)?
-    var registerFeed: ((String, @escaping ([UInt8]) -> Void) -> Void)?
-    var unregisterFeed: ((String) -> Void)?
-    var captureInitial: ((String, @escaping (String) -> Void) -> Void)?
+    var terminalProvider: ((String) -> VTerminal?)?
+    var registerRedraw: ((String, @escaping () -> Void) -> Void)?
+    var unregisterRedraw: ((String) -> Void)?
 
     private var paneViews: [String: GhosttyTerminalView] = [:]
     private var lastCols = 0
@@ -44,20 +45,18 @@ final class PaneContainerView: UIView {
     private func reconcile() {
         let ids = Set(paneSpecs.map(\.id))
         for (id, view) in paneViews where !ids.contains(id) {
-            unregisterFeed?(id)
+            unregisterRedraw?(id)
             view.removeFromSuperview()
             paneViews[id] = nil
         }
         for spec in paneSpecs where paneViews[spec.id] == nil {
-            let view = GhosttyTerminalView()
+            guard let term = terminalProvider?(spec.id) else { continue }
+            let view = GhosttyTerminalView(terminal: term)
             view.onTap = { [weak self] in self?.onPaneTap?(spec.id) }
             view.onInput = { [weak self] bytes in self?.onPaneInput?(spec.id, bytes) }
             addSubview(view)
             paneViews[spec.id] = view
-            registerFeed?(spec.id) { [weak view] bytes in view?.feed(bytes) }
-            captureInitial?(spec.id) { [weak view] content in
-                view?.feed(Array(content.utf8))
-            }
+            registerRedraw?(spec.id) { [weak view] in view?.redraw() }
         }
         setNeedsLayout()
         updateBorders()
@@ -110,15 +109,9 @@ struct PaneContainerBridge: UIViewRepresentable {
         view.onPaneTap = { [weak model] id in model?.focusPane(id) }
         view.onPaneInput = { [weak model] id, bytes in model?.sendInput(bytes, to: id) }
         view.onSwipe = { [weak model] direction in model?.swipe(direction) }
-        view.registerFeed = { [weak model] id, feed in model?.registerPaneFeed(id, feed: feed) }
-        view.unregisterFeed = { [weak model] id in model?.unregisterPaneFeed(id) }
-        view.captureInitial = { [weak model] id, deliver in
-            Task {
-                if let content = await model?.capturePane(id) {
-                    deliver(content)
-                }
-            }
-        }
+        view.terminalProvider = { [weak model] id in model?.terminal(for: id) }
+        view.registerRedraw = { [weak model] id, redraw in model?.registerPaneRedraw(id, redraw: redraw) }
+        view.unregisterRedraw = { [weak model] id in model?.unregisterPaneRedraw(id) }
         return view
     }
 

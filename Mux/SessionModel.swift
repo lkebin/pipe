@@ -1,6 +1,7 @@
 import CitadelTransport
 import Foundation
 import MuxCore
+import MuxTerminal
 import SwiftUI
 import UIKit
 
@@ -36,7 +37,8 @@ final class SessionModel: ObservableObject {
     /// Set from SwiftUI horizontalSizeClass: compact = single-pane zoom mode.
     var compactLayout = true
 
-    private var paneFeeds: [String: ([UInt8]) -> Void] = [:]
+    private var paneTerminals: [String: VTerminal] = [:]
+    private var paneRedraws: [String: () -> Void] = [:]
     private var transport: CitadelSSHTransport?
     private var client: TmuxControlClient?
     private var stateModel: TmuxStateModel?
@@ -154,14 +156,31 @@ final class SessionModel: ObservableObject {
         state = .idle
     }
 
-    // MARK: - Pane feed registry
+    // MARK: - Persistent pane terminals
 
-    func registerPaneFeed(_ paneID: String, feed: @escaping ([UInt8]) -> Void) {
-        paneFeeds[paneID] = feed
+    /// One long-lived VTerminal per pane, fed continuously regardless of which
+    /// pane is visible. Switching panes rebinds the view to the already-correct
+    /// terminal instead of re-capturing (which caused residual/dirty screens).
+    func terminal(for paneID: String) -> VTerminal {
+        if let existing = paneTerminals[paneID] { return existing }
+        let term = try! VTerminal(cols: 80, rows: 24)
+        term.onWritePty = { [weak self] bytes in
+            Task { @MainActor in self?.sendInput(bytes, to: paneID) }
+        }
+        paneTerminals[paneID] = term
+        // No capture seed: seeding with capture-pane -e injects cursor-positioning
+        // escapes that conflict with resize + live output (dirty/residual screens).
+        // Content arrives via live %output; tmux redraws panes on client resize.
+        return term
     }
 
-    func unregisterPaneFeed(_ paneID: String) {
-        paneFeeds[paneID] = nil
+    func registerPaneRedraw(_ paneID: String, redraw: @escaping () -> Void) {
+        paneRedraws[paneID] = redraw
+        redraw()
+    }
+
+    func unregisterPaneRedraw(_ paneID: String) {
+        paneRedraws[paneID] = nil
     }
 
     func capturePane(_ paneID: String) async -> String? {
@@ -366,7 +385,8 @@ final class SessionModel: ObservableObject {
     private func handle(_ notification: ControlNotification) {
         switch notification {
         case .output(let pane, let bytes):
-            paneFeeds[pane]?(bytes)
+            terminal(for: pane).feed(bytes)
+            paneRedraws[pane]?()
         case .windowPaneChanged(_, let pane):
             if focusedPaneID == nil { focusedPaneID = pane }
         case .exit(let reason):
@@ -416,7 +436,8 @@ final class SessionModel: ObservableObject {
         await client?.stop()
         client = nil
         transport = nil
-        paneFeeds.removeAll()
+        paneTerminals.removeAll()
+        paneRedraws.removeAll()
         myClientName = nil
         zoomedWindows.removeAll()
         desktopActive = false

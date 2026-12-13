@@ -18,9 +18,12 @@ fi
 
 # 2. Fresh session with two panes (window 1), base-index independent.
 tmux kill-session -t "$session" 2>/dev/null || true
-tmux new-session -d -s "$session" -x 80 -y 24
+tmux new-session -d -s "$session" -x 46 -y 40
 tmux split-window -t "$session" -v
 tmux rename-window -t "$session" "editor" 2>/dev/null || true
+# Distinctive content per pane at the live width (for residual screenshots).
+tmux send-keys -t "$session":1.0 "echo PANE_ZERO_MARKER" Enter
+tmux send-keys -t "$session":1.1 "echo PANE_ONE_MARKER" Enter
 
 # 3. Generate project + run UI tests.
 xcodegen generate >/dev/null
