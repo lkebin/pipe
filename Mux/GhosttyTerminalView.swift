@@ -47,19 +47,13 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
         isOpaque = true
         contentMode = .redraw
         computeMetrics()
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(focus)))
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    @objc private func focus() {
-        becomeFirstResponder()
-        onTap?()
-    }
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
-        if !isFirstResponder { becomeFirstResponder() }
+        becomeFirstResponder()
         onTap?()
     }
 

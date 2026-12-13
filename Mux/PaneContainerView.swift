@@ -30,8 +30,10 @@ final class PaneContainerView: UIView {
         backgroundColor = .black
         let left = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
         left.direction = .left
+        left.cancelsTouchesInView = false
         let right = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
         right.direction = .right
+        right.cancelsTouchesInView = false
         addGestureRecognizer(left)
         addGestureRecognizer(right)
     }
@@ -56,6 +58,7 @@ final class PaneContainerView: UIView {
             view.onInput = { [weak self] bytes in self?.onPaneInput?(spec.id, bytes) }
             addSubview(view)
             paneViews[spec.id] = view
+            view.accessibilityIdentifier = "paneView-\(spec.id)"
             registerRedraw?(spec.id) { [weak view] in view?.redraw() }
         }
         setNeedsLayout()
@@ -68,10 +71,18 @@ final class PaneContainerView: UIView {
         let ch = GhosttyTerminalView.cellHeight
         for spec in paneSpecs {
             guard let view = paneViews[spec.id] else { continue }
-            let l = spec.layout
-            view.frame = CGRect(x: CGFloat(l.x) * cw, y: CGFloat(l.y) * ch,
-                                width: CGFloat(l.width) * cw, height: CGFloat(l.height) * ch)
-            view.applyPaneSize(cols: l.width, rows: l.height)
+            if paneSpecs.count == 1 {
+                // Single-pane mode: always fill the container regardless of tmux's
+                // (possibly split) layout, so the view is full-screen and hit-testable.
+                view.frame = bounds
+                view.applyPaneSize(cols: max(1, Int(bounds.width / cw)),
+                                   rows: max(1, Int(bounds.height / ch)))
+            } else {
+                let l = spec.layout
+                view.frame = CGRect(x: CGFloat(l.x) * cw, y: CGFloat(l.y) * ch,
+                                    width: CGFloat(l.width) * cw, height: CGFloat(l.height) * ch)
+                view.applyPaneSize(cols: l.width, rows: l.height)
+            }
         }
         let cols = max(1, Int(bounds.width / cw))
         let rows = max(1, Int(bounds.height / ch))

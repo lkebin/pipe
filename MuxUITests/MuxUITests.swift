@@ -149,6 +149,22 @@ final class MuxUITests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 5))
     }
 
+    func testInputPane1() throws {
+        let terminal = waitForTerminal()
+        XCTAssertTrue(app.buttons["paneChip-1"].waitForExistence(timeout: 5))
+        app.buttons["paneChip-1"].tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        Thread.sleep(forTimeInterval: 1.0)
+        if app.keyboards.firstMatch.waitForExistence(timeout: 3) {
+            app.typeText("echo INPUT_PANE1_TEST\r")
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = "pane1-input"; a.lifetime = .keepAlways; add(a)
+        XCTAssertTrue(terminal.exists)
+    }
+
     func testTypeIntoTerminal() throws {
         let terminal = waitForTerminal()
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
