@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Run simulator UI tests against a local real-tmux SSH server.
+# Usage: scripts/run_ui_tests.sh [simulator-name]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+sim="${1:-iPhone 18 Pro}"
+port=2222
+session=uitest
+
+# 1. Ensure the test server is running.
+if ! pgrep -f "MuxTestServer $port" >/dev/null 2>&1; then
+  echo "==> building test server"
+  (cd tools/TestServer && swift build)
+  nohup "$root/tools/TestServer/.build/debug/MuxTestServer" "$port" >/tmp/muxtestserver.log 2>&1 &
+  sleep 3
+fi
+
+# 2. Fresh session with two panes (window 1), base-index independent.
+tmux kill-session -t "$session" 2>/dev/null || true
+tmux new-session -d -s "$session" -x 80 -y 24
+tmux split-window -t "$session" -v
+tmux rename-window -t "$session" "editor" 2>/dev/null || true
+
+# 3. Generate project + run UI tests.
+xcodegen generate >/dev/null
+echo "==> running UI tests on $sim"
+xcodebuild test \
+  -project Mux.xcodeproj \
+  -scheme MuxUITests \
+  -destination "platform=iOS Simulator,name=$sim" \
+  -derivedDataPath build/DerivedData \
+  -skipPackagePluginValidation \
+  2>&1 | grep -E "Test Case|Test Suite|error:|BUILD|TEST|passed|failed" | tail -40

@@ -122,5 +122,7 @@ struct PaneContainerBridge: UIViewRepresentable {
             pane.layout.map { PaneContainerView.PaneSpec(id: pane.id, layout: $0) }
         }
         view.focusedPaneID = focusedPaneID
+        view.accessibilityIdentifier = "terminalContainer"
+        view.accessibilityValue = singlePaneID ?? "map"
     }
 }

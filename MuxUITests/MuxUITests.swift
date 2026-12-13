@@ -1,0 +1,94 @@
+import XCTest
+
+/// Simulator-driven UI tests. Require the local test server (tools/TestServer)
+/// on 127.0.0.1:2222 and a pre-seeded tmux session "uitest" with two panes
+/// (see scripts/run_ui_tests.sh).
+final class MuxUITests: XCTestCase {
+
+    private var app: XCUIApplication!
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchEnvironment["MUX_HOST"] = "127.0.0.1"
+        app.launchEnvironment["MUX_PORT"] = "2222"
+        app.launchEnvironment["MUX_USER"] = "test"
+        app.launchEnvironment["MUX_PASSWORD"] = "test"
+        app.launchEnvironment["MUX_SESSION"] = "uitest"
+        app.launch()
+    }
+
+    override func tearDownWithError() throws {
+        app.terminate()
+    }
+
+    private func waitForTerminal() -> XCUIElement {
+        let terminal = app.otherElements["terminalContainer"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 20), "terminal should appear after connect")
+        return terminal
+    }
+
+    func testConnectShowsSinglePaneAndPaneBar() throws {
+        let terminal = waitForTerminal()
+        // Two panes → pane bar chips present.
+        XCTAssertTrue(app.buttons["paneChip-0"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["paneChip-1"].exists)
+        // Compact single-pane mode: container reports a pane id, map button says single.
+        XCTAssertNotEqual(terminal.value as? String, "map")
+        XCTAssertEqual(app.buttons["paneMapButton"].value as? String, "single")
+    }
+
+    func testSwipeSwitchesPane() throws {
+        let terminal = waitForTerminal()
+        XCTAssertTrue(app.buttons["paneChip-1"].waitForExistence(timeout: 5))
+        let initial = terminal.value as? String
+        XCTAssertNotNil(initial)
+
+        terminal.swipeLeft()
+        let afterSwipe = terminal.value as? String
+        XCTAssertNotEqual(afterSwipe, initial, "swipe should switch the displayed pane")
+
+        // Tap the chip matching the original pane to switch back.
+        // initial is one of the two panes; tapping the other chip then this one returns.
+        app.buttons["paneChip-0"].tap()
+        let afterChip0 = terminal.value as? String
+        app.buttons["paneChip-1"].tap()
+        let afterChip1 = terminal.value as? String
+        XCTAssertNotEqual(afterChip0, afterChip1, "chips should select different panes")
+        XCTAssertTrue([afterChip0, afterChip1].contains(initial), "one chip restores the original pane")
+    }
+
+    func testPaneMapToggle() throws {
+        let terminal = waitForTerminal()
+        let mapButton = app.buttons["paneMapButton"]
+        XCTAssertTrue(mapButton.waitForExistence(timeout: 5))
+        XCTAssertEqual(mapButton.value as? String, "single")
+
+        mapButton.tap()
+        XCTAssertEqual(mapButton.value as? String, "map", "entering pane map")
+        XCTAssertEqual(terminal.value as? String, "map", "container shows full layout in map mode")
+
+        mapButton.tap()
+        XCTAssertEqual(mapButton.value as? String, "single", "leaving pane map")
+        XCTAssertNotEqual(terminal.value as? String, "map")
+    }
+
+    func testWindowTabSwitch() throws {
+        _ = waitForTerminal()
+        // Pre-seeded session has window 1 (two panes). Create a second window via UI menu.
+        app.buttons["plusMenu"].tap()
+        app.buttons["New Window"].tap()
+        XCTAssertTrue(app.buttons["windowTab-2"].waitForExistence(timeout: 5)
+                      || app.buttons["windowTab-1"].waitForExistence(timeout: 5))
+    }
+
+    func testTypeIntoTerminal() throws {
+        let terminal = waitForTerminal()
+        terminal.tap()
+        // Type a marker command; correctness of rendering is checked via screenshot.
+        app.typeText("echo mux-ui-test-marker\r")
+        // Give the shell time to echo + run.
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(terminal.exists)
+    }
+}

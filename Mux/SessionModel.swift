@@ -49,6 +49,9 @@ final class SessionModel: ObservableObject {
     private var zoomBusy = false
     private var zoomedWindows: Set<String> = []
     private var desktopActive = false
+    /// Last genuine phone input (unix seconds). Compared against other clients'
+    /// activity to detect desktop use; our own polling must NOT refresh this.
+    private var lastUserInput: Int = 0
 
     var canConnect: Bool {
         !host.isEmpty && !username.isEmpty && !password.isEmpty && state != .connecting
@@ -74,9 +77,14 @@ final class SessionModel: ObservableObject {
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.state == .connected, !self.desktopActive else { return }
-                await self.ensureZoomed()
-                self.startActivityPoll()
+                guard let self, self.state == .connected else { return }
+                if self.desktopActive {
+                    self.paneMapVisible = true
+                } else {
+                    self.paneMapVisible = false
+                    await self.ensureZoomed()
+                    self.startActivityPoll()
+                }
             }
         })
     }
@@ -129,6 +137,7 @@ final class SessionModel: ObservableObject {
             myClientName = try? await client.send(command: "display-message -p '#{client_name}'").lines.first
             state = .connected
             desktopActive = false
+            lastUserInput = Int(Date().timeIntervalSince1970)
             await ensureZoomed()
             startActivityPoll()
         } catch {
@@ -163,6 +172,7 @@ final class SessionModel: ObservableObject {
         guard let client else { return }
         let pane = displayedPaneID
         guard let pane else { return }
+        lastUserInput = Int(Date().timeIntervalSince1970)
         Task { try? await client.sendKeys(pane: pane, bytes: bytes) }
     }
 
@@ -178,6 +188,7 @@ final class SessionModel: ObservableObject {
 
     func focusPane(_ paneID: String) {
         desktopActive = false
+        lastUserInput = Int(Date().timeIntervalSince1970)
         focusedPaneID = paneID
         if paneMapVisible { paneMapVisible = false }
         Task {
@@ -190,6 +201,7 @@ final class SessionModel: ObservableObject {
 
     func selectWindow(_ windowID: String) {
         desktopActive = false
+        lastUserInput = Int(Date().timeIntervalSince1970)
         focusedPaneID = nil
         Task {
             try? await stateModel?.selectWindow(windowID)
@@ -263,11 +275,16 @@ final class SessionModel: ObservableObject {
     // MARK: - Zoom policy
 
     /// Zoom the displayed pane so it fills the window (compact mode only).
+    /// Idempotent; claims ownership of an existing zoom so we can release it.
     private func ensureZoomed() async {
         guard compactLayout, !paneMapVisible, !zoomBusy,
               let window = currentWindow, let target = displayedPaneID,
               let stateModel else { return }
-        if window.isZoomed && window.activePaneID == target { return }
+        if window.isZoomed {
+            zoomedWindows.insert(window.id)
+            if window.activePaneID == target { return }
+        }
+        guard window.panes.count > 1 else { return }
         zoomBusy = true
         defer { zoomBusy = false }
         try? await stateModel.selectPane(target)
@@ -311,21 +328,22 @@ final class SessionModel: ObservableObject {
     }
 
     private func checkDesktopActivity() async {
-        guard let client, let myName = myClientName,
+        guard let client, myClientName != nil,
               let window = currentWindow, window.isZoomed,
               zoomedWindows.contains(window.id) else { return }
         guard let response = try? await client.send(
             command: "list-clients -t \(sessionName) -F '#{client_name}\t#{client_activity}'") else { return }
-        var mine: Int = 0
         var otherLatest: Int = 0
         for line in response.lines {
             let f = line.split(separator: "\t").map(String.init)
             guard f.count >= 2, let activity = Int(f[1]) else { continue }
-            if f[0] == myName { mine = activity } else { otherLatest = max(otherLatest, activity) }
+            if f[0] != myClientName { otherLatest = max(otherLatest, activity) }
         }
-        if otherLatest > mine {
+        // Desktop acted more recently than the phone's last genuine input.
+        if otherLatest > lastUserInput {
             desktopActive = true
             await releaseZoom(window: window)
+            paneMapVisible = true   // show the full split layout, matching the desktop
             activityTask?.cancel()
             activityTask = nil
         }
@@ -363,11 +381,10 @@ final class SessionModel: ObservableObject {
                !(windows.first { $0.id == current }?.panes.contains { $0.id == focused } ?? false) {
                 self.focusedPaneID = nil
             }
-            // Re-assert zoom after layout changes (e.g. split unzooms) unless
-            // the desktop took over or an explicit zoom sequence is running.
+            // Keep the displayed pane zoomed (idempotent); also claims ownership
+            // of a zoom left by a previous instance. Skip when desktop took over.
             if self.compactLayout, !self.paneMapVisible, !self.zoomBusy, !self.desktopActive,
-               let w = windows.first(where: { $0.id == current }),
-               w.panes.count > 1, !w.isZoomed {
+               windows.contains(where: { $0.id == current }) {
                 await self.ensureZoomed()
                 self.startActivityPoll()
             }

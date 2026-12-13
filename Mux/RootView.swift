@@ -52,6 +52,7 @@ struct ConnectView: View {
                     }
                 }
                 .disabled(!model.canConnect)
+                .accessibilityIdentifier("connectButton")
             } footer: {
                 if case .failed(let message) = model.state {
                     Text(message)
@@ -86,6 +87,7 @@ struct TerminalScreen: View {
                 model: model
             )
             .ignoresSafeArea(.container, edges: .bottom)
+            .accessibilityIdentifier("terminalContainer")
         }
         .onAppear { model.compactLayout = compact }
         .onChange(of: sizeClass) { _, new in
@@ -102,6 +104,8 @@ struct TerminalScreen: View {
                           ? "rectangle.compress.vertical"
                           : "square.grid.2x2")
                 }
+                .accessibilityIdentifier("paneMapButton")
+                .accessibilityValue(model.paneMapVisible ? "map" : "single")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -122,6 +126,7 @@ struct TerminalScreen: View {
                 } label: {
                     Image(systemName: "plus.circle")
                 }
+                .accessibilityIdentifier("plusMenu")
             }
         }
         .alert("Rename Window", isPresented: $showRename) {
@@ -152,6 +157,7 @@ struct TerminalScreen: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("paneChip-\(index)")
                 }
             }
             .padding(.horizontal, 8)
@@ -192,6 +198,7 @@ struct TerminalScreen: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("windowTab-\(window.index)")
                 }
             }
             .padding(.horizontal, 8)

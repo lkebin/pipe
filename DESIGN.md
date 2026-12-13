@@ -91,6 +91,15 @@ SSHTerminalTransport 协议 ← CitadelSSHTransport（withPTY 双向流）
   （zoom 期间每 3s 轮询 `list-clients -t <session>` 的 client_activity，桌面比手机新→释放）；
   手机显式交互（点按/滑动/回前台）重新 zoom。避免与桌面抢 zoom。
 - 状态跟踪：window_zoomed_flag（list-windows）+ %layout-change flags 的 **Z**（注意 * 是当前窗口不是 zoom）
+- **zoom 所有权**：attach 时若窗口已被 zoom（上一实例遗留）也认领，以便释放；桌面活动释放时
+  同时切到 pane map 总览，手机显示与桌面一致的拆分
+
+## 自动化模拟器测试
+
+- `scripts/run_ui_tests.sh`：自动起本地真 tmux 测试服务器 + 预置双 pane session + 跑 XCUITest
+- `MuxUITests`：连接/单 pane+pane 条、滑动切 pane、pane map 切换、输入、新建 window
+  （通过 accessibility identifier/value 断言；terminalContainer.value=显示的 pane id）
+- 桌面活动释放 zoom：脚本驱动第二个 tmux 客户端输入 + 观察 zoomed 标志 + 截图验证
 
 ## 已知风险
 

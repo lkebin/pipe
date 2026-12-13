@@ -42,6 +42,17 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         ENABLE_USER_SCRIPT_SANDBOXING: true
+  MuxUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [MuxUITests]
+    dependencies:
+      - target: Mux
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.baoying.mux.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.9"
 schemes:
   Mux:
     build:
@@ -49,5 +60,17 @@ schemes:
         Mux: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - MuxUITests
     archive:
       config: Release
+  MuxUITests:
+    build:
+      targets:
+        MuxUITests: all
+    test:
+      config: Debug
+      targets:
+        - MuxUITests
