@@ -1,0 +1,58 @@
+P1000p%begin 1797131129 449 0
+%end 1797131129 449 0
+%window-add @0
+%sessions-changed
+%session-changed $0 t
+%window-renamed @0 tmp
+%begin 1797131129 456 1
+%end 1797131129 456 1
+%output %0 echo hello-from-pane\015\012
+%output %0 \033[1m\033[7m%\033[27m\033[1m\033[0
+%output %0 m                    
+%output %0                      
+%output %0                      
+%output %0                  \015 \015
+%output %0 \015\033[0m\033[27m\033[24m\033[J\033[
+%output %0 01;36m/tmp \033[01;32m$
+%output %0  \033[00m\033[K\033[?2004h
+%output %0 e
+%output %0 \010ec
+%output %0 h
+%output %0 o
+%output %0  
+%output %0 h
+%output %0 e
+%output %0 l
+%output %0 l
+%output %0 o
+%output %0 -
+%output %0 f
+%output %0 r
+%output %0 o
+%output %0 m
+%output %0 -
+%output %0 p
+%output %0 a
+%output %0 n
+%output %0 e
+%output %0 \033[20D\033[32me\033[32mc\033[32mh\033[32mo\033[39m\033[16C
+%output %0 \033[?2004l\015\015\012
+%output %0 hello-from-pane\015\012
+%output %0 \033[1m\033[7m%\033[27m\033[1m\033[0m                                                                               \015 \015
+%output %0 \015\033[0m\033[27m\033[24m\033[J\033[01;36m/tmp \033[01;32m$ \033[00m\033[K\033[?2004h
+%begin 1797131129 457 1
+%end 1797131129 457 1
+%window-pane-changed @0 %1
+%layout-change @0 c195,80x24,0,0[80x12,0,0,0,80x11,0,13,1] c195,80x24,0,0[80x12,0,0,0,80x11,0,13,1] *
+%output %0 \015\015\033[0m\033[27m\033[24m\033[J\033[01;36m/tmp \033[01;32m$ \033[00m
+%output %1 \033[1m\033[7m%\033[27m\033[1m\033[0m                                                                               \015 \015
+%output %1 \015\033[0m\033[27m\033[24m\033[J\033[01;36m/tmp \033[01;32m$ \033[00m\033[K\033[?2004h
+%begin 1797131130 462 1
+0: [80x12] [history 0/50000, 1080 bytes] %0
+1: [80x10] [history 1/50000, 940 bytes] %1 (active)
+%end 1797131130 462 1
+%begin 1797131130 463 1
+%end 1797131130 463 1
+%sessions-changed
+%exit
+\
