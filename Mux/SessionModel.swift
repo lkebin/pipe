@@ -47,6 +47,10 @@ final class SessionModel: ObservableObject {
     private var notificationTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
     private var activityTask: Task<Void, Never>?
+    private var shouldBeConnected = false
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempts = 0
+    private var tearingDown = false
     private var lifecycleObservers: [NSObjectProtocol] = []
 
     private var myClientName: String?
@@ -82,13 +86,18 @@ final class SessionModel: ObservableObject {
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.state == .connected else { return }
-                if self.desktopActive {
-                    self.paneMapVisible = true
-                } else {
-                    self.paneMapVisible = false
-                    await self.ensureZoomed()
-                    self.startActivityPoll()
+                guard let self else { return }
+                if self.state == .connected {
+                    if self.desktopActive {
+                        self.paneMapVisible = true
+                    } else {
+                        self.paneMapVisible = false
+                        await self.ensureZoomed()
+                        self.startActivityPoll()
+                    }
+                } else if self.shouldBeConnected {
+                    // Connection dropped while backgrounded — reconnect.
+                    self.scheduleReconnect()
                 }
             }
         })
@@ -111,6 +120,9 @@ final class SessionModel: ObservableObject {
     }
 
     func connect() async {
+        shouldBeConnected = true
+        reconnectTask?.cancel()
+        reconnectTask = nil
         state = .connecting
         let transport = CitadelSSHTransport(cols: 80, rows: 24)
         do {
@@ -131,6 +143,7 @@ final class SessionModel: ObservableObject {
                     await self?.stateModel?.handle(notification)
                     self?.handle(notification)
                 }
+                await self?.connectionLost()
             }
             stateTask = Task { [weak self] in
                 for await _ in await stateModel.changes {
@@ -141,6 +154,7 @@ final class SessionModel: ObservableObject {
             try await client.start(launchCommand: "tmux -CC new-session -A -s \(sessionName)")
             myClientName = try? await client.send(command: "display-message -p '#{client_name}'").lines.first
             state = .connected
+            reconnectAttempts = 0
             desktopActive = false
             didInitialZoom = false
             lastUserInput = Int(Date().timeIntervalSince1970)
@@ -153,9 +167,34 @@ final class SessionModel: ObservableObject {
     }
 
     func disconnect() async {
+        shouldBeConnected = false
+        reconnectTask?.cancel()
+        reconnectTask = nil
         await releaseAllZooms()
         await teardown()
         state = .idle
+    }
+
+    // MARK: - Auto-reconnect
+
+    private func connectionLost() async {
+        guard shouldBeConnected, !tearingDown else { return }
+        state = .failed("Connection lost")
+        scheduleReconnect()
+    }
+
+    private func scheduleReconnect() {
+        guard shouldBeConnected, reconnectTask == nil else { return }
+        reconnectAttempts += 1
+        let delay = min(30, pow(2.0, Double(min(reconnectAttempts, 5))))
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !Task.isCancelled, self.shouldBeConnected else { return }
+            self.reconnectTask = nil
+            await self.teardown()
+            await self.connect()
+            if self.state != .connected { self.scheduleReconnect() }
+        }
     }
 
     // MARK: - Persistent pane terminals
@@ -426,6 +465,8 @@ final class SessionModel: ObservableObject {
     }
 
     private func teardown() async {
+        tearingDown = true
+        defer { tearingDown = false }
         notificationTask?.cancel()
         notificationTask = nil
         stateTask?.cancel()
