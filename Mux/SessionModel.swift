@@ -38,6 +38,8 @@ final class SessionModel: ObservableObject {
     var compactLayout = true
 
     private var paneTerminals: [String: VTerminal] = [:]
+    private var clientCols = 80
+    private var clientRows = 24
     private var paneRedraws: [String: () -> Void] = [:]
     private var transport: CitadelSSHTransport?
     private var client: TmuxControlClient?
@@ -88,7 +90,6 @@ final class SessionModel: ObservableObject {
                     await self.ensureZoomed()
                     self.startActivityPoll()
                 }
-                self.resyncCurrentWindow()
             }
         })
     }
@@ -164,7 +165,7 @@ final class SessionModel: ObservableObject {
     /// terminal instead of re-capturing (which caused residual/dirty screens).
     func terminal(for paneID: String) -> VTerminal {
         if let existing = paneTerminals[paneID] { return existing }
-        let term = try! VTerminal(cols: 80, rows: 24)
+        let term = try! VTerminal(cols: clientCols, rows: clientRows)
         term.onWritePty = { [weak self] bytes in
             Task { @MainActor in self?.sendInput(bytes, to: paneID) }
         }
@@ -203,6 +204,8 @@ final class SessionModel: ObservableObject {
 
     func resize(cols: Int, rows: Int) {
         guard let transport, let client, cols > 0, rows > 0 else { return }
+        clientCols = cols
+        clientRows = rows
         Task {
             try? await transport.resize(cols: cols, rows: rows)
             try? await client.setClientSize(cols: cols, rows: rows)
@@ -265,7 +268,7 @@ final class SessionModel: ObservableObject {
             Task { await ensureZoomed(); startActivityPoll() }
         } else {
             paneMapVisible = true
-            Task { await releaseZoom(window: currentWindow); resyncCurrentWindow() }
+            Task { await releaseZoom(window: currentWindow) }
         }
     }
 
@@ -322,37 +325,8 @@ final class SessionModel: ObservableObject {
         // One command selects + zooms (switches zoom directly, no flicker).
         try? await stateModel.zoomPane(target)
         zoomedWindows.insert(window.id)
-        // Single clean refresh from tmux's current screen after the zoom settles
-        // (reset + plain capture, CRLF). Avoids seed/live cursor mismatch.
-        resyncPane(target)
     }
 
-    /// Reset a pane terminal and refill from tmux's current screen as plain text.
-    /// Guarantees the displayed pane matches tmux after zoom/resize/foreground,
-    /// without cursor-escape corruption. Live %output continues afterwards.
-    private func resyncPane(_ paneID: String) {
-        guard let term = paneTerminals[paneID] else { return }
-        Task {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            // -e preserves colors/cursor; reset + exact pane dims make it reproduce
-            // tmux's screen faithfully (no residual, no color loss).
-            guard let content = try? await self.client?.capturePane(pane: paneID, includeEscapes: true) else { return }
-            if let pane = self.currentWindow?.panes.first(where: { $0.id == paneID }),
-               let l = pane.layout {
-                term.resize(cols: l.width, rows: l.height,
-                            cellWidthPx: Int(GhosttyTerminalView.cellWidth),
-                            cellHeightPx: Int(GhosttyTerminalView.cellHeight))
-            }
-            term.feed(Array("\u{1b}[2J\u{1b}[H".utf8))
-            term.feed(Array((content.replacingOccurrences(of: "\n", with: "\r\n") + "\r\n").utf8))
-            self.paneRedraws[paneID]?()
-            self.objectWillChange.send()   // force SwiftUI updateUIView -> redrawAll
-        }
-    }
-
-    private func resyncCurrentWindow() {
-        for pane in currentWindow?.panes ?? [] { resyncPane(pane.id) }
-    }
 
     private func releaseZoom(window: TmuxWindowInfo?) async {
         guard let window, zoomedWindows.contains(window.id), window.isZoomed,
@@ -402,7 +376,6 @@ final class SessionModel: ObservableObject {
             desktopActive = true
             await releaseZoom(window: window)
             paneMapVisible = true   // show the full split layout, matching the desktop
-            resyncCurrentWindow()
             activityTask?.cancel()
             activityTask = nil
         }
