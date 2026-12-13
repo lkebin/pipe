@@ -8,6 +8,7 @@ struct MuxApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(model)
+                .task { await model.autoConnectFromEnvironmentIfPresent() }
         }
     }
 }

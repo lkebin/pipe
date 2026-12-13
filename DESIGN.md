@@ -18,9 +18,17 @@
 ## 技术栈
 
 - **UI**：SwiftUI（管理界面）+ UIKit 桥接（终端视图）
-- **终端仿真**：SwiftTerm（每个 pane 一个仿真实例；control mode 推送的是原始字节流，仿真层不可省略）
+- **终端仿真**：**官方 libghostty-vt 1.1.0**（预编译 xcframework，macOS/iOS/模拟器，headers+modulemap，
+  binaryTarget + 官方 SHA256 checksum）。自研薄封装 `MuxTerminal.VTerminal`（每 pane 一个实例）
+- **渲染**：自研 CoreText UIView（增量 dirty 行提取 + 同式 run 合并绘制）；输入编码用 libghostty-vt
+  key encoder（含 application cursor keys / modifyOtherKeys / Kitty 协议）
 - **SSH**：Citadel（SwiftNIO SSH，纯 Swift，async/await）。SSH 层置于协议接口之后，必要时可换 libssh2
 - **control mode 客户端**：自研（MuxCore 包，可在 macOS 上单测）
+
+> 选型演进：SwiftTerm（M1）→ libghostty-vt（M1.5，已移除 SwiftTerm）。
+> 依据：官方 iOS 支持 + 官方预编译二进制（无 Zig、无第三方 fork）+ 稳定 C ABI +
+> 生产先例（t3code/spectty/shrew）。remux（h3nock/remux，直接竞品）用的是第三方 fork
+> 的全栈 GhosttyKit，我们走官方 vt 路线，依赖链更短。
 
 ## 架构
 
@@ -58,7 +66,9 @@ SSHTerminalTransport 协议 ← CitadelSSHTransport（withPTY 双向流）
 
 ## 里程碑
 
-- **M1 walking skeleton**：脚手架 + SSH 连接 + control mode 解析 + attach 单 pane 渲染/输入
+- **M1 walking skeleton** ✅：脚手架 + SSH 连接 + control mode 解析 + attach 单 pane 渲染/输入
+- **M1.5 仿真层迁移** ✅：官方 libghostty-vt + 自研 CoreText 渲染，移除 SwiftTerm；
+  本地测试服务器（tools/TestServer，Citadel SSH + 真 PTY 跑真 tmux）模拟器端到端验证通过
 - **M2**：多 window/pane 原生布局 + 完整管理操作 + 尺寸自适应
 - **M3**：自动重连、Keychain/host 管理 UI、键盘辅助条、iPad 适配打磨
 

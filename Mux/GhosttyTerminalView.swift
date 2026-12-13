@@ -1,0 +1,234 @@
+import CoreText
+import MuxTerminal
+import UIKit
+
+/// CoreText renderer + UIKit input for one VTerminal (one tmux pane).
+/// M1.5 scope: viewport rendering, software/hardware keyboard input, resize.
+/// Scrollback scrolling, selection and accessory key bar arrive later.
+final class GhosttyTerminalView: UIView, UIKeyInput {
+    let terminal: VTerminal
+
+    /// User input and terminal pty replies; both go back to the pane.
+    var onInput: (([UInt8]) -> Void)?
+    /// Viewport size changed (cols, rows); host reports it to tmux.
+    var onResize: ((Int, Int) -> Void)?
+
+    private let font = UIFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+    private lazy var boldFont = UIFont.monospacedSystemFont(ofSize: 14, weight: .bold)
+    private lazy var italicFont = UIFont(descriptor: font.fontDescriptor.withSymbolicTraits(.traitItalic) ?? font.fontDescriptor, size: 14)
+    private lazy var boldItalicFont = UIFont(descriptor: boldFont.fontDescriptor.withSymbolicTraits(.traitItalic) ?? boldFont.fontDescriptor, size: 14)
+
+    private var cellWidth: CGFloat = 8
+    private var cellHeight: CGFloat = 16
+    private var ascent: CGFloat = 12
+    private var lastCols = 0
+    private var lastRows = 0
+
+    init() {
+        terminal = try! VTerminal(cols: 80, rows: 24)
+        super.init(frame: .zero)
+        backgroundColor = .black
+        isOpaque = true
+        contentMode = .redraw
+        computeMetrics()
+        terminal.onWritePty = { [weak self] bytes in self?.onInput?(bytes) }
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(focus)))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    @objc private func focus() { becomeFirstResponder() }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    /// Feed raw pane output.
+    func feed(_ bytes: [UInt8]) {
+        terminal.feed(bytes)
+        setNeedsDisplay()
+    }
+
+    // MARK: - Metrics & layout
+
+    private func computeMetrics() {
+        let ct = font as CTFont
+        var glyph = CTFontGetGlyphWithName(ct, "M" as CFString)
+        var advance = CGSize.zero
+        CTFontGetAdvancesForGlyphs(ct, .horizontal, &glyph, &advance, 1)
+        cellWidth = advance.width > 0 ? advance.width : 8
+        ascent = ceil(CTFontGetAscent(ct))
+        cellHeight = ceil(CTFontGetAscent(ct) + CTFontGetDescent(ct) + CTFontGetLeading(ct))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let cols = max(1, Int(bounds.width / cellWidth))
+        let rows = max(1, Int(bounds.height / cellHeight))
+        if cols != lastCols || rows != lastRows {
+            lastCols = cols
+            lastRows = rows
+            terminal.resize(cols: cols, rows: rows,
+                            cellWidthPx: Int(cellWidth), cellHeightPx: Int(cellHeight))
+            onResize?(cols, rows)
+            setNeedsDisplay()
+        }
+    }
+
+    // MARK: - Drawing
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let frame = terminal.frame()
+
+        ctx.setFillColor(color(frame.background).cgColor)
+        ctx.fill(bounds)
+
+        // Pass 1: cell backgrounds (top-left origin).
+        for (y, row) in frame.rows.enumerated() {
+            var x = 0
+            while x < row.count {
+                let cell = row[x]
+                if let bg = cell.bg, cell.width > 0 {
+                    let effective = cell.inverse ? cell.fg : bg
+                    ctx.setFillColor(color(effective).cgColor)
+                    ctx.fill(CGRect(x: CGFloat(x) * cellWidth, y: CGFloat(y) * cellHeight,
+                                    width: CGFloat(cell.width) * cellWidth, height: cellHeight))
+                }
+                x += max(1, cell.width)
+            }
+        }
+
+        // Pass 2: text runs (CoreText wants bottom-left origin).
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: bounds.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.textMatrix = .identity
+        for (y, row) in frame.rows.enumerated() {
+            drawRow(row, y: y, frame: frame, ctx: ctx)
+        }
+        ctx.restoreGState()
+
+        // Cursor: translucent block over the cell.
+        if let cursor = frame.cursor {
+            let rect = CGRect(x: CGFloat(cursor.x) * cellWidth, y: CGFloat(cursor.y) * cellHeight,
+                              width: cellWidth, height: cellHeight)
+            ctx.setFillColor(color(frame.foreground).withAlphaComponent(0.6).cgColor)
+            ctx.fill(rect)
+        }
+    }
+
+    private func drawRow(_ row: [TerminalCell], y: Int, frame: TerminalFrame, ctx: CGContext) {
+        var runStart = 0
+        var x = 0
+        while x < row.count {
+            // Group consecutive cells with identical rendering attributes.
+            var runEnd = x
+            var text = ""
+            let first = row[x]
+            while runEnd < row.count {
+                let cell = row[runEnd]
+                if cell.width == 0 { runEnd += 1; continue }  // spacer tail
+                if runEnd > x && !sameStyle(cell, first) { break }
+                text += cell.text.isEmpty ? " " : cell.text
+                runEnd += 1
+            }
+            if !text.isEmpty {
+                let fg = first.inverse ? (first.bg ?? frame.background) : first.fg
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: fontFor(first),
+                    .foregroundColor: color(fg),
+                ]
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+                ctx.textPosition = CGPoint(x: CGFloat(runStart) * cellWidth,
+                                           y: bounds.height - CGFloat(y) * cellHeight - ascent)
+                CTLineDraw(line, ctx)
+            }
+            x = runEnd
+            runStart = runEnd
+        }
+    }
+
+    private func sameStyle(_ a: TerminalCell, _ b: TerminalCell) -> Bool {
+        a.fg == b.fg && a.bg == b.bg && a.bold == b.bold && a.italic == b.italic
+            && a.underline == b.underline && a.inverse == b.inverse
+    }
+
+    private func fontFor(_ cell: TerminalCell) -> UIFont {
+        switch (cell.bold, cell.italic) {
+        case (true, true): return boldItalicFont
+        case (true, false): return boldFont
+        case (false, true): return italicFont
+        default: return font
+        }
+    }
+
+    private func color(_ rgb: RGB) -> UIColor {
+        UIColor(red: CGFloat(rgb.r) / 255, green: CGFloat(rgb.g) / 255, blue: CGFloat(rgb.b) / 255, alpha: 1)
+    }
+
+    // MARK: - Software keyboard (UIKeyInput)
+
+    var hasText: Bool { true }
+
+    func insertText(_ text: String) {
+        let mapped = text.replacingOccurrences(of: "\n", with: "\r")
+        onInput?(terminal.encodeText(mapped))
+    }
+
+    func deleteBackward() {
+        onInput?([0x7f])
+    }
+
+    // MARK: - Hardware keyboard
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var handled = false
+        for press in presses {
+            guard let key = press.key else { continue }
+            let mods = key.modifierFlags
+            if let special = specialKey(key.keyCode) {
+                var modifiers: KeyModifiers = []
+                if mods.contains(.control) { modifiers.insert(.ctrl) }
+                if mods.contains(.alternate) { modifiers.insert(.alt) }
+                if mods.contains(.shift) { modifiers.insert(.shift) }
+                if mods.contains(.command) { modifiers.insert(.superKey) }
+                onInput?(terminal.encodeKey(special, modifiers: modifiers))
+                handled = true
+            } else if mods.contains(.control),
+                      let letter = key.charactersIgnoringModifiers.uppercased().first,
+                      letter.isASCII, letter >= "A", letter <= "Z" {
+                // Traditional control-byte mapping for Ctrl+letter.
+                let byte = UInt8(letter.asciiValue! & 0x1f)
+                onInput?([byte])
+                handled = true
+            } else if !key.charactersIgnoringModifiers.isEmpty,
+                      !mods.contains(.control), !mods.contains(.command) {
+                onInput?(terminal.encodeText(key.charactersIgnoringModifiers))
+                handled = true
+            }
+        }
+        if !handled { super.pressesBegan(presses, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesEnded(presses, with: event)
+    }
+
+    private func specialKey(_ code: UIKeyboardHIDUsage) -> TerminalSpecialKey? {
+        switch code {
+        case .keyboardUpArrow: return .arrowUp
+        case .keyboardDownArrow: return .arrowDown
+        case .keyboardLeftArrow: return .arrowLeft
+        case .keyboardRightArrow: return .arrowRight
+        case .keyboardHome: return .home
+        case .keyboardEnd: return .end
+        case .keyboardPageUp: return .pageUp
+        case .keyboardPageDown: return .pageDown
+        case .keyboardDeleteForward: return .delete
+        case .keyboardEscape: return .escape
+        case .keyboardReturnOrEnter: return .enter
+        case .keyboardTab: return .tab
+        case .keyboardDeleteOrBackspace: return .backspace
+        default: return nil
+        }
+    }
+}

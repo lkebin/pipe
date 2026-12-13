@@ -7,9 +7,6 @@ options:
 packages:
   MuxCore:
     path: Packages/MuxCore
-  SwiftTerm:
-    url: https://github.com/migueldeicaza/SwiftTerm
-    from: 1.99.6
 targets:
   Mux:
     type: application
@@ -20,7 +17,8 @@ targets:
         product: MuxCore
       - package: MuxCore
         product: CitadelTransport
-      - package: SwiftTerm
+      - package: MuxCore
+        product: MuxTerminal
     info:
       path: Mux/Info.plist
       properties:

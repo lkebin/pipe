@@ -35,6 +35,18 @@ final class SessionModel: ObservableObject {
         !host.isEmpty && !username.isEmpty && !password.isEmpty && state != .connecting
     }
 
+    /// Dev convenience: `SIMCTL_CHILD_MUX_HOST=… simctl launch` auto-connects.
+    func autoConnectFromEnvironmentIfPresent() async {
+        let env = ProcessInfo.processInfo.environment
+        guard let envHost = env["MUX_HOST"], !envHost.isEmpty, state == .idle else { return }
+        host = envHost
+        port = env["MUX_PORT"] ?? "22"
+        username = env["MUX_USER"] ?? "test"
+        password = env["MUX_PASSWORD"] ?? "test"
+        sessionName = env["MUX_SESSION"] ?? "mux"
+        await connect()
+    }
+
     func connect() async {
         state = .connecting
         let transport = CitadelSSHTransport(cols: 80, rows: 24)
