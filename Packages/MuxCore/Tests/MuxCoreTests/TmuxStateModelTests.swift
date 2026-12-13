@@ -27,7 +27,7 @@ final class TmuxStateModelTests: XCTestCase {
         transport.push("%begin 100 900 1\n\(body)%end 100 900 1\n")
     }
 
-    private let windowLine = "@0\t0\tshell\t1\tb25f,80x24,0,0,0"
+    private let windowLine = "@0\t0\tshell\t1\t0\tb25f,80x24,0,0,0"
     private let paneLine = "%0\t0\t0\t80\t24\t1\t0\tzsh\tmy title"
 
     private func attach(_ model: TmuxStateModel, _ transport: FakeTransport,
@@ -113,6 +113,36 @@ final class TmuxStateModelTests: XCTestCase {
         await model.clearActivity(pane: "%0")
         let pane = await model.windows[0].panes[0]
         XCTAssertFalse(pane.hasActivity)
+        await model.stop()
+    }
+
+    func testZoomFlagTracked() async throws {
+        let (_, model, transport) = try await makeStack()
+        transport.push("%session-changed $0 test\n")
+        try await respond(transport, command: "list-windows",
+                          lines: ["@0\t0\tshell\t1\t1\tc195,80x24,0,0[80x12,0,0,0,80x11,0,13,1]"])
+        try await respond(transport, command: "list-panes", lines: [
+            "%0\t0\t0\t80\t24\t1\t0\tzsh\tt0",
+            "%1\t0\t13\t80\t11\t0\t0\tzsh\tt1",
+        ])
+        try await waitUntilAsync { await model.windows.first?.isZoomed == true }
+
+        // %layout-change flags carry "Z" when zoomed ("*" means current window).
+        transport.push("%layout-change @0 c195,80x24,0,0[80x12,0,0,0,80x11,0,13,1] c195,80x24,0,0[80x12,0,0,0,80x11,0,13,1] ,\n")
+        try await respond(transport, command: "list-panes", lines: [
+            "%0\t0\t0\t80\t12\t1\t0\tzsh\tt0",
+            "%1\t0\t13\t80\t11\t0\t0\tzsh\tt1",
+        ])
+        try await waitUntilAsync { await model.windows.first?.isZoomed == false }
+        await model.stop()
+    }
+
+    func testToggleZoomCommand() async throws {
+        let (_, model, transport) = try await makeStack()
+        async let z: Void = model.toggleZoom("%1")
+        try await waitUntil { transport.sentText.contains("resize-pane -Z -t %1\n") }
+        transport.push("%begin 100 910 1\n%end 100 910 1\n")
+        try await z
         await model.stop()
     }
 

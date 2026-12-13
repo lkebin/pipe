@@ -95,13 +95,15 @@ final class PaneContainerView: UIView {
 struct PaneContainerBridge: UIViewRepresentable {
     let panes: [TmuxPaneInfo]
     let focusedPaneID: String?
+    /// Non-nil in compact single-pane mode: show only this pane (zoomed full-window).
+    let singlePaneID: String?
     let model: SessionModel
 
     func makeUIView(context: Context) -> PaneContainerView {
         let view = PaneContainerView()
         view.onWindowResize = { [weak model] cols, rows in model?.resize(cols: cols, rows: rows) }
         view.onPaneTap = { [weak model] id in model?.focusPane(id) }
-        view.onSwipe = { [weak model] direction in model?.selectAdjacentWindow(direction) }
+        view.onSwipe = { [weak model] direction in model?.swipe(direction) }
         view.registerFeed = { [weak model] id, feed in model?.registerPaneFeed(id, feed: feed) }
         view.unregisterFeed = { [weak model] id in model?.unregisterPaneFeed(id) }
         view.captureInitial = { [weak model] id, deliver in
@@ -115,7 +117,8 @@ struct PaneContainerBridge: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PaneContainerView, context: Context) {
-        view.paneSpecs = panes.compactMap { pane in
+        let visible = singlePaneID.map { id in panes.filter { $0.id == id } } ?? panes
+        view.paneSpecs = visible.compactMap { pane in
             pane.layout.map { PaneContainerView.PaneSpec(id: pane.id, layout: $0) }
         }
         view.focusedPaneID = focusedPaneID

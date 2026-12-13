@@ -17,6 +17,7 @@ public struct TmuxWindowInfo: Identifiable, Equatable, Sendable {
     public var index: Int = 0
     public var name: String = ""
     public var isActive: Bool = false
+    public var isZoomed: Bool = false
     public var activePaneID: String?
     public var panes: [TmuxPaneInfo] = []
 
@@ -38,7 +39,7 @@ public actor TmuxStateModel {
     private let client: TmuxControlClient
     private var notificationTask: Task<Void, Never>?
 
-    private static let windowFormat = "#{window_id}\t#{window_index}\t#{window_name}\t#{window_active}\t#{window_layout}"
+    private static let windowFormat = "#{window_id}\t#{window_index}\t#{window_name}\t#{window_active}\t#{window_zoomed_flag}\t#{window_layout}"
     private static let paneFormat = "#{pane_id}\t#{pane_left}\t#{pane_top}\t#{pane_width}\t#{pane_height}\t#{pane_active}\t#{pane_dead}\t#{pane_current_command}\t#{pane_title}"
 
     public init(client: TmuxControlClient) {
@@ -91,8 +92,10 @@ public actor TmuxStateModel {
             updateWindow(window) { $0.isActive = true }
             for i in windows.indices where windows[i].id != window { windows[i].isActive = false }
             signal()
-        case .layoutChange(let window, let layout, _, _):
+        case .layoutChange(let window, let layout, _, let flags):
             applyLayout(layout, to: window)
+            // tmux window flags: Z = zoomed (* = current window, not zoom).
+            updateWindow(window) { $0.isZoomed = flags.contains("Z") }
             await refreshPaneMetadata(window)
         case .output(let pane, _):
             markActivity(pane: pane)
@@ -157,13 +160,14 @@ public actor TmuxStateModel {
         var refreshed: [TmuxWindowInfo] = []
         for line in response.lines {
             let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard f.count >= 5 else { continue }
+            guard f.count >= 6 else { continue }
             var w = windows.first { $0.id == f[0] } ?? TmuxWindowInfo(id: f[0])
             w.index = Int(f[1]) ?? 0
             w.name = f[2]
             w.isActive = f[3] == "1"
+            w.isZoomed = f[4] == "1"
             if w.isActive { currentWindowID = w.id }
-            let geometries = TmuxLayout.panes(f[4])
+            let geometries = TmuxLayout.panes(f[5])
             if !geometries.isEmpty {
                 var kept: [TmuxPaneInfo] = []
                 for g in geometries {
@@ -248,6 +252,12 @@ public actor TmuxStateModel {
 
     public func selectPane(_ id: String) async throws {
         _ = try await client.send(command: "select-pane -t \(id)")
+    }
+
+    /// Toggle zoom of a pane. Note: when the window is zoomed on a DIFFERENT
+    /// pane, `-Z` unzooms instead of switching; callers must sequence.
+    public func toggleZoom(_ paneID: String) async throws {
+        _ = try await client.send(command: "resize-pane -Z -t \(paneID)")
     }
 
     /// tmux double-quote escaping for user-provided arguments.

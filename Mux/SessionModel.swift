@@ -2,9 +2,16 @@ import CitadelTransport
 import Foundation
 import MuxCore
 import SwiftUI
+import UIKit
 
 /// Owns one SSH connection: transport, control client, tmux state model,
-/// and per-pane output routing. M2: multi-window/pane with native layout.
+/// per-pane output routing, and the single-pane zoom display policy.
+///
+/// Display policy (iPhone / compact): show one pane full-screen by zooming it
+/// in tmux; a pane map mode temporarily unzooms to show the native layout.
+/// Zoom is released when the app backgrounds, disconnects, or another client
+/// (e.g. the desktop) shows input activity — so desktop work sees the normal
+/// split layout. Explicit phone interaction re-asserts zoom.
 @MainActor
 final class SessionModel: ObservableObject {
     enum State: Equatable {
@@ -21,22 +28,27 @@ final class SessionModel: ObservableObject {
     @Published var password = ""
     @Published var sessionName = "mux"
 
-    // Published tmux state (mirrored from TmuxStateModel on each change).
     @Published var windows: [TmuxWindowInfo] = []
     @Published var currentWindowID: String?
     @Published var focusedPaneID: String?
+    @Published var paneMapVisible = false
 
-    /// Per-pane output feeds, registered by pane views.
+    /// Set from SwiftUI horizontalSizeClass: compact = single-pane zoom mode.
+    var compactLayout = true
+
     private var paneFeeds: [String: ([UInt8]) -> Void] = [:]
-
     private var transport: CitadelSSHTransport?
     private var client: TmuxControlClient?
     private var stateModel: TmuxStateModel?
     private var notificationTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
-    /// Our tmux client name; %client-detached is broadcast for ALL clients,
-    /// so only react when it names us.
+    private var activityTask: Task<Void, Never>?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+
     private var myClientName: String?
+    private var zoomBusy = false
+    private var zoomedWindows: Set<String> = []
+    private var desktopActive = false
 
     var canConnect: Bool {
         !host.isEmpty && !username.isEmpty && !password.isEmpty && state != .connecting
@@ -44,6 +56,33 @@ final class SessionModel: ObservableObject {
 
     var currentWindow: TmuxWindowInfo? {
         windows.first { $0.id == currentWindowID }
+    }
+
+    /// The pane shown full-screen in compact mode.
+    var displayedPaneID: String? {
+        focusedPaneID ?? currentWindow?.activePaneID
+    }
+
+    init() {
+        let center = NotificationCenter.default
+        lifecycleObservers.append(center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.releaseAllZooms() }
+        })
+        lifecycleObservers.append(center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.state == .connected, !self.desktopActive else { return }
+                await self.ensureZoomed()
+                self.startActivityPoll()
+            }
+        })
+    }
+
+    deinit {
+        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     /// Dev convenience: `SIMCTL_CHILD_MUX_HOST=… simctl launch` auto-connects.
@@ -76,7 +115,6 @@ final class SessionModel: ObservableObject {
 
             notificationTask = Task { [weak self] in
                 for await notification in await client.notifications {
-                    // Single consumer: forward to the state model, then route output.
                     await self?.stateModel?.handle(notification)
                     self?.handle(notification)
                 }
@@ -90,6 +128,9 @@ final class SessionModel: ObservableObject {
             try await client.start(launchCommand: "tmux -CC new-session -A -s \(sessionName)")
             myClientName = try? await client.send(command: "display-message -p '#{client_name}'").lines.first
             state = .connected
+            desktopActive = false
+            await ensureZoomed()
+            startActivityPoll()
         } catch {
             state = .failed(String(describing: error))
             await teardown()
@@ -97,6 +138,7 @@ final class SessionModel: ObservableObject {
     }
 
     func disconnect() async {
+        await releaseAllZooms()
         await teardown()
         state = .idle
     }
@@ -111,7 +153,6 @@ final class SessionModel: ObservableObject {
         paneFeeds[paneID] = nil
     }
 
-    /// Initial screen content for a newly attached pane view.
     func capturePane(_ paneID: String) async -> String? {
         try? await client?.capturePane(pane: paneID)
     }
@@ -120,12 +161,11 @@ final class SessionModel: ObservableObject {
 
     func sendInput(_ bytes: [UInt8]) {
         guard let client else { return }
-        let pane = focusedPaneID ?? currentWindow?.activePaneID
+        let pane = displayedPaneID
         guard let pane else { return }
         Task { try? await client.sendKeys(pane: pane, bytes: bytes) }
     }
 
-    /// Window-level size report: SSH window-change + tmux client size.
     func resize(cols: Int, rows: Int) {
         guard let transport, let client, cols > 0, rows > 0 else { return }
         Task {
@@ -134,19 +174,28 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    // MARK: - Focus & navigation
+    // MARK: - Focus & navigation (explicit phone interaction re-asserts zoom)
 
     func focusPane(_ paneID: String) {
+        desktopActive = false
         focusedPaneID = paneID
+        if paneMapVisible { paneMapVisible = false }
         Task {
             try? await stateModel?.selectPane(paneID)
             await stateModel?.clearActivity(pane: paneID)
+            await ensureZoomed()
+            startActivityPoll()
         }
     }
 
     func selectWindow(_ windowID: String) {
+        desktopActive = false
         focusedPaneID = nil
-        Task { try? await stateModel?.selectWindow(windowID) }
+        Task {
+            try? await stateModel?.selectWindow(windowID)
+            await ensureZoomed()
+            startActivityPoll()
+        }
     }
 
     func selectAdjacentWindow(_ direction: Int) {
@@ -156,6 +205,33 @@ final class SessionModel: ObservableObject {
         selectWindow(next.id)
     }
 
+    func adjacentPane(_ direction: Int) {
+        guard let panes = currentWindow?.panes, panes.count > 1,
+              let current = displayedPaneID,
+              let i = panes.firstIndex(where: { $0.id == current }) else { return }
+        let next = panes[(i + direction + panes.count) % panes.count]
+        focusPane(next.id)
+    }
+
+    /// Swipe: pane switching in compact single-pane mode, window switching otherwise.
+    func swipe(_ direction: Int) {
+        if compactLayout && !paneMapVisible && (currentWindow?.panes.count ?? 0) > 1 {
+            adjacentPane(direction)
+        } else {
+            selectAdjacentWindow(direction)
+        }
+    }
+
+    func togglePaneMap() {
+        if paneMapVisible {
+            paneMapVisible = false
+            Task { await ensureZoomed(); startActivityPoll() }
+        } else {
+            paneMapVisible = true
+            Task { await releaseZoom(window: currentWindow) }
+        }
+    }
+
     // MARK: - Management
 
     func newWindow() {
@@ -163,12 +239,12 @@ final class SessionModel: ObservableObject {
     }
 
     func splitPane(horizontal: Bool) {
-        guard let pane = focusedPaneID ?? currentWindow?.activePaneID else { return }
+        guard let pane = displayedPaneID else { return }
         Task { try? await stateModel?.splitPane(horizontal: horizontal, targetPane: pane) }
     }
 
     func closePane() {
-        guard let pane = focusedPaneID ?? currentWindow?.activePaneID else { return }
+        guard let pane = displayedPaneID else { return }
         focusedPaneID = nil
         Task { try? await stateModel?.killPane(pane) }
     }
@@ -182,6 +258,77 @@ final class SessionModel: ObservableObject {
     func renameWindow(_ name: String) {
         guard let window = currentWindowID, !name.isEmpty else { return }
         Task { try? await stateModel?.renameWindow(window, name: name) }
+    }
+
+    // MARK: - Zoom policy
+
+    /// Zoom the displayed pane so it fills the window (compact mode only).
+    private func ensureZoomed() async {
+        guard compactLayout, !paneMapVisible, !zoomBusy,
+              let window = currentWindow, let target = displayedPaneID,
+              let stateModel else { return }
+        if window.isZoomed && window.activePaneID == target { return }
+        zoomBusy = true
+        defer { zoomBusy = false }
+        try? await stateModel.selectPane(target)
+        // When zoomed on a different pane, the first -Z unzooms; the second zooms.
+        if window.isZoomed {
+            try? await stateModel.toggleZoom(target)
+        }
+        try? await stateModel.toggleZoom(target)
+        zoomedWindows.insert(window.id)
+    }
+
+    private func releaseZoom(window: TmuxWindowInfo?) async {
+        guard let window, zoomedWindows.contains(window.id), window.isZoomed,
+              let pane = window.activePaneID, let stateModel else { return }
+        try? await stateModel.toggleZoom(pane)
+        zoomedWindows.remove(window.id)
+    }
+
+    private func releaseAllZooms() async {
+        activityTask?.cancel()
+        activityTask = nil
+        guard let stateModel else { return }
+        for window in windows where zoomedWindows.contains(window.id) {
+            await releaseZoom(window: window)
+        }
+        _ = stateModel
+    }
+
+    /// While zoomed, watch for other clients' input activity (desktop use):
+    /// if another client acted more recently than us, release the zoom so the
+    /// desktop sees the normal layout. Phone interaction re-asserts it.
+    private func startActivityPoll() {
+        guard activityTask == nil, compactLayout, !paneMapVisible else { return }
+        activityTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                await self.checkDesktopActivity()
+            }
+        }
+    }
+
+    private func checkDesktopActivity() async {
+        guard let client, let myName = myClientName,
+              let window = currentWindow, window.isZoomed,
+              zoomedWindows.contains(window.id) else { return }
+        guard let response = try? await client.send(
+            command: "list-clients -t \(sessionName) -F '#{client_name}\t#{client_activity}'") else { return }
+        var mine: Int = 0
+        var otherLatest: Int = 0
+        for line in response.lines {
+            let f = line.split(separator: "\t").map(String.init)
+            guard f.count >= 2, let activity = Int(f[1]) else { continue }
+            if f[0] == myName { mine = activity } else { otherLatest = max(otherLatest, activity) }
+        }
+        if otherLatest > mine {
+            desktopActive = true
+            await releaseZoom(window: window)
+            activityTask?.cancel()
+            activityTask = nil
+        }
     }
 
     // MARK: - Internals
@@ -216,6 +363,14 @@ final class SessionModel: ObservableObject {
                !(windows.first { $0.id == current }?.panes.contains { $0.id == focused } ?? false) {
                 self.focusedPaneID = nil
             }
+            // Re-assert zoom after layout changes (e.g. split unzooms) unless
+            // the desktop took over or an explicit zoom sequence is running.
+            if self.compactLayout, !self.paneMapVisible, !self.zoomBusy, !self.desktopActive,
+               let w = windows.first(where: { $0.id == current }),
+               w.panes.count > 1, !w.isZoomed {
+                await self.ensureZoomed()
+                self.startActivityPoll()
+            }
         }
     }
 
@@ -224,6 +379,8 @@ final class SessionModel: ObservableObject {
         notificationTask = nil
         stateTask?.cancel()
         stateTask = nil
+        activityTask?.cancel()
+        activityTask = nil
         await stateModel?.stop()
         stateModel = nil
         await client?.stop()
@@ -231,6 +388,9 @@ final class SessionModel: ObservableObject {
         transport = nil
         paneFeeds.removeAll()
         myClientName = nil
+        zoomedWindows.removeAll()
+        desktopActive = false
+        paneMapVisible = false
         windows = []
         currentWindowID = nil
         focusedPaneID = nil

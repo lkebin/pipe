@@ -77,7 +77,20 @@ SSHTerminalTransport 协议 ← CitadelSSHTransport（withPTY 双向流）
 ### M2 已知瑕疵（待修）
 
 - 初始 capture-pane 内容重排时可能残留旧提示符行；偶发首个 ESC 丢失（实时 %output 渲染正常）
-- 滑动切换 window / 点按焦点已接线，待交互验证
+- 滑动切换 pane / pane map / 点按焦点已接线，待交互验证
+
+## M2.1 单 pane 优先 UX（iPhone，参考 remux）
+
+- **compact 默认单 pane 全屏**：对显示的 pane `resize-pane -Z`（zoom），终端拿完整 cols×rows。
+  切换 pane = select-pane + zoom（已 zoom 于别的 pane 时需两次 -Z：先 unzoom 再 zoom）
+- **pane 条**：pane>1 时标签栏下一行 chips（窗口内序号:当前命令），点按切换
+- **左右滑 = 切 pane**（compact 单 pane 模式）；window 切换走标签栏点按
+- **pane map**：工具栏网格按钮 → unzoom → 复用 M2 原生多 pane 布局 → 点 pane 选中+zoom 返回
+- **iPad（regular）不变**：同屏多 pane
+- **zoom 释放**：app 退后台 / 断开 / 开 pane map / **检测到本 session 其他客户端输入活动**
+  （zoom 期间每 3s 轮询 `list-clients -t <session>` 的 client_activity，桌面比手机新→释放）；
+  手机显式交互（点按/滑动/回前台）重新 zoom。避免与桌面抢 zoom。
+- 状态跟踪：window_zoomed_flag（list-windows）+ %layout-change flags 的 **Z**（注意 * 是当前窗口不是 zoom）
 
 ## 已知风险
 

@@ -67,22 +67,42 @@ struct ConnectView: View {
 
 struct TerminalScreen: View {
     @EnvironmentObject private var model: SessionModel
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showRename = false
     @State private var renameText = ""
+
+    private var compact: Bool { sizeClass == .compact }
 
     var body: some View {
         VStack(spacing: 0) {
             windowTabBar
+            if compact && !model.paneMapVisible && (model.currentWindow?.panes.count ?? 0) > 1 {
+                paneBar
+            }
             PaneContainerBridge(
                 panes: model.currentWindow?.panes ?? [],
                 focusedPaneID: model.focusedPaneID ?? model.currentWindow?.activePaneID,
+                singlePaneID: compact && !model.paneMapVisible ? model.displayedPaneID : nil,
                 model: model
             )
             .ignoresSafeArea(.container, edges: .bottom)
         }
+        .onAppear { model.compactLayout = compact }
+        .onChange(of: sizeClass) { _, new in
+            model.compactLayout = new == .compact
+        }
         .navigationTitle(model.sessionName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    model.togglePaneMap()
+                } label: {
+                    Image(systemName: model.paneMapVisible
+                          ? "rectangle.compress.vertical"
+                          : "square.grid.2x2")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("New Window", systemImage: "plus.rectangle.on.rectangle") { model.newWindow() }
@@ -110,6 +130,39 @@ struct TerminalScreen: View {
             Button("Rename") { model.renameWindow(renameText) }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private var paneBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array((model.currentWindow?.panes ?? []).enumerated()), id: \.element.id) { index, pane in
+                    Button {
+                        model.focusPane(pane.id)
+                    } label: {
+                        Text(paneLabel(pane, index: index))
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .fill(pane.id == model.displayedPaneID
+                                          ? Color.accentColor.opacity(0.3)
+                                          : Color.gray.opacity(0.15))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+        }
+        .background(Color(.secondarySystemBackground))
+    }
+
+    private func paneLabel(_ pane: TmuxPaneInfo, index: Int) -> String {
+        let cmd = pane.currentCommand.isEmpty ? "pane" : pane.currentCommand
+        return "\(index):\(cmd)"
     }
 
     private var windowTabBar: some View {
