@@ -83,8 +83,11 @@ final class PaneContainerView: UIView {
     }
 
     private func updateBorders() {
+        // Focus border only helps when several panes share the screen; a lone
+        // full-screen pane needs no outline.
+        let showFocus = paneSpecs.count > 1
         for (id, view) in paneViews {
-            view.layer.borderWidth = id == focusedPaneID ? 2 : 0
+            view.layer.borderWidth = (showFocus && id == focusedPaneID) ? 2 : 0
             view.layer.borderColor = UIColor.systemBlue.cgColor
         }
     }
