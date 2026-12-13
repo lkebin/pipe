@@ -5,4 +5,4 @@
 xcuserdata/
 DerivedData/
 Packages/MuxCore/.build/
-Packages/MuxCore/.swiftpm/
+Packages/MuxCore/.swiftpm/build/
