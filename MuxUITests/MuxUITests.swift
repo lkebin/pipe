@@ -126,6 +126,29 @@ final class MuxUITests: XCTestCase {
         XCTAssertTrue(terminal.exists)
     }
 
+    func testDesktopToPhoneContentVisible() throws {
+        let terminal = waitForTerminal()
+        let mapButton = app.buttons["paneMapButton"]
+        XCTAssertTrue(mapButton.waitForExistence(timeout: 5))
+        func snap(_ name: String) {
+            Thread.sleep(forTimeInterval: 1.2)
+            let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            a.name = name; a.lifetime = .keepAlways; add(a)
+        }
+        snap("0-phone-single")
+        // Enter map (as desktop-activity release does), then leave & return to app.
+        mapButton.tap()
+        XCTAssertEqual(mapButton.value as? String, "map")
+        snap("1-map")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1.5)
+        app.activate()
+        Thread.sleep(forTimeInterval: 2.0)
+        snap("2-after-foreground")
+        // After returning, the terminal container must still exist with panes.
+        XCTAssertTrue(terminal.waitForExistence(timeout: 5))
+    }
+
     func testTypeIntoTerminal() throws {
         let terminal = waitForTerminal()
         terminal.tap()

@@ -75,16 +75,18 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let cols = max(1, Int(bounds.width / cellWidth))
-        let rows = max(1, Int(bounds.height / cellHeight))
-        if cols != lastCols || rows != lastRows {
-            lastCols = cols
-            lastRows = rows
-            terminal.resize(cols: cols, rows: rows,
-                            cellWidthPx: Int(cellWidth), cellHeightPx: Int(cellHeight))
-            onResize?(cols, rows)
-            setNeedsDisplay()
-        }
+        setNeedsDisplay()
+    }
+
+    /// Size the terminal to the pane's EXACT tmux cell dimensions (from the
+    /// layout), so cursor positioning matches tmux and content never offsets.
+    func applyPaneSize(cols: Int, rows: Int) {
+        guard cols > 0, rows > 0, cols != lastCols || rows != lastRows else { return }
+        lastCols = cols
+        lastRows = rows
+        terminal.resize(cols: cols, rows: rows,
+                        cellWidthPx: Int(cellWidth), cellHeightPx: Int(cellHeight))
+        setNeedsDisplay()
     }
 
     // MARK: - Drawing

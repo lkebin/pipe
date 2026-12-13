@@ -71,6 +71,7 @@ final class PaneContainerView: UIView {
             let l = spec.layout
             view.frame = CGRect(x: CGFloat(l.x) * cw, y: CGFloat(l.y) * ch,
                                 width: CGFloat(l.width) * cw, height: CGFloat(l.height) * ch)
+            view.applyPaneSize(cols: l.width, rows: l.height)
         }
         let cols = max(1, Int(bounds.width / cw))
         let rows = max(1, Int(bounds.height / ch))
