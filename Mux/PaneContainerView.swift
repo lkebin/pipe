@@ -14,6 +14,7 @@ final class PaneContainerView: UIView {
     var focusedPaneID: String? { didSet { updateBorders() } }
     var onWindowResize: ((Int, Int) -> Void)?
     var onPaneTap: ((String) -> Void)?
+    var onPaneInput: ((String, [UInt8]) -> Void)?
     var onSwipe: ((Int) -> Void)?
     var registerFeed: ((String, @escaping ([UInt8]) -> Void) -> Void)?
     var unregisterFeed: ((String) -> Void)?
@@ -50,6 +51,7 @@ final class PaneContainerView: UIView {
         for spec in paneSpecs where paneViews[spec.id] == nil {
             let view = GhosttyTerminalView()
             view.onTap = { [weak self] in self?.onPaneTap?(spec.id) }
+            view.onInput = { [weak self] bytes in self?.onPaneInput?(spec.id, bytes) }
             addSubview(view)
             paneViews[spec.id] = view
             registerFeed?(spec.id) { [weak view] bytes in view?.feed(bytes) }
@@ -103,6 +105,7 @@ struct PaneContainerBridge: UIViewRepresentable {
         let view = PaneContainerView()
         view.onWindowResize = { [weak model] cols, rows in model?.resize(cols: cols, rows: rows) }
         view.onPaneTap = { [weak model] id in model?.focusPane(id) }
+        view.onPaneInput = { [weak model] id, bytes in model?.sendInput(bytes, to: id) }
         view.onSwipe = { [weak model] direction in model?.swipe(direction) }
         view.registerFeed = { [weak model] id, feed in model?.registerPaneFeed(id, feed: feed) }
         view.unregisterFeed = { [weak model] id in model?.unregisterPaneFeed(id) }

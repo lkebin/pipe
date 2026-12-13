@@ -32,3 +32,16 @@ xcodebuild test \
   -derivedDataPath build/DerivedData \
   -skipPackagePluginValidation \
   2>&1 | grep -E "Test Case|Test Suite|error:|BUILD|TEST|passed|failed" | tail -40
+
+# 4. Prove typed input reached the shell (the UI test echoes MUX_INPUT_OK_42).
+echo "==> verifying typed input reached tmux pane"
+found=0
+for p in $(tmux list-panes -s -t "$session" -F '#{pane_id}' 2>/dev/null); do
+  if tmux capture-pane -t "$p" -p -S -30 2>/dev/null | grep -q MUX_INPUT_OK_42; then found=1; fi
+done
+if [ "$found" = 1 ]; then
+  echo "INPUT VERIFIED: marker found in pane output"
+else
+  echo "INPUT FAILED: marker NOT found in any pane" >&2
+  exit 1
+fi

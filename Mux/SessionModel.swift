@@ -169,9 +169,12 @@ final class SessionModel: ObservableObject {
     // MARK: - Input
 
     func sendInput(_ bytes: [UInt8]) {
+        guard let pane = displayedPaneID else { return }
+        sendInput(bytes, to: pane)
+    }
+
+    func sendInput(_ bytes: [UInt8], to pane: String) {
         guard let client else { return }
-        let pane = displayedPaneID
-        guard let pane else { return }
         lastUserInput = Int(Date().timeIntervalSince1970)
         Task { try? await client.sendKeys(pane: pane, bytes: bytes) }
     }

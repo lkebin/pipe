@@ -85,10 +85,10 @@ final class MuxUITests: XCTestCase {
     func testTypeIntoTerminal() throws {
         let terminal = waitForTerminal()
         terminal.tap()
-        // Type a marker command; correctness of rendering is checked via screenshot.
-        app.typeText("echo mux-ui-test-marker\r")
-        // Give the shell time to echo + run.
-        Thread.sleep(forTimeInterval: 1.5)
+        // Type a marker command; scripts/run_ui_tests.sh greps tmux capture-pane
+        // for MUX_INPUT_OK_42 afterwards to prove the bytes reached the shell.
+        app.typeText("echo MUX_INPUT_OK_42\r")
+        Thread.sleep(forTimeInterval: 2.0)
         XCTAssertTrue(terminal.exists)
     }
 }
