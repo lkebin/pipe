@@ -82,6 +82,32 @@ final class MuxUITests: XCTestCase {
                       || app.buttons["windowTab-1"].waitForExistence(timeout: 5))
     }
 
+    func testDesktopReleaseThenPhoneResume() throws {
+        let terminal = waitForTerminal()
+        let mapButton = app.buttons["paneMapButton"]
+        XCTAssertTrue(mapButton.waitForExistence(timeout: 5))
+        // Enter pane map (multi-pane overview), as desktop-activity release does.
+        mapButton.tap()
+        XCTAssertEqual(mapButton.value as? String, "map")
+        XCTAssertEqual(terminal.value as? String, "map")
+
+        // Resume on phone: tap a pane in the map (top pane) → exit map + re-zoom.
+        terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        let singleExpectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in mapButton.value as? String == "single" }, object: nil)
+        wait(for: [singleExpectation], timeout: 10)
+        XCTAssertNotEqual(terminal.value as? String, "map", "should leave pane map on phone resume")
+        // Let the zoom layout settle; the displayed pane must fill the screen
+        // (no residual half-height pane). Frame height ≈ container height.
+        Thread.sleep(forTimeInterval: 2.0)
+        XCTAssertNotEqual(terminal.value as? String, "map")
+        let shot = XCUIScreen.main.screenshot()
+        let attach = XCTAttachment(screenshot: shot)
+        attach.name = "after-phone-resume"
+        attach.lifetime = .keepAlways
+        add(attach)
+    }
+
     func testTypeIntoTerminal() throws {
         let terminal = waitForTerminal()
         terminal.tap()

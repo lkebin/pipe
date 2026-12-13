@@ -49,6 +49,7 @@ final class SessionModel: ObservableObject {
     private var zoomBusy = false
     private var zoomedWindows: Set<String> = []
     private var desktopActive = false
+    private var didInitialZoom = false
     /// Last genuine phone input (unix seconds). Compared against other clients'
     /// activity to detect desktop use; our own polling must NOT refresh this.
     private var lastUserInput: Int = 0
@@ -137,6 +138,7 @@ final class SessionModel: ObservableObject {
             myClientName = try? await client.send(command: "display-message -p '#{client_name}'").lines.first
             state = .connected
             desktopActive = false
+            didInitialZoom = false
             lastUserInput = Int(Date().timeIntervalSince1970)
             await ensureZoomed()
             startActivityPoll()
@@ -255,7 +257,14 @@ final class SessionModel: ObservableObject {
 
     func splitPane(horizontal: Bool) {
         guard let pane = displayedPaneID else { return }
-        Task { try? await stateModel?.splitPane(horizontal: horizontal, targetPane: pane) }
+        Task {
+            try? await stateModel?.splitPane(horizontal: horizontal, targetPane: pane)
+            // Splitting unzooms; re-assert zoom on the (new) active pane once the
+            // layout settles. Explicit event, not a per-frame refresh trigger.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            await ensureZoomed()
+            startActivityPoll()
+        }
     }
 
     func closePane() {
@@ -384,10 +393,11 @@ final class SessionModel: ObservableObject {
                !(windows.first { $0.id == current }?.panes.contains { $0.id == focused } ?? false) {
                 self.focusedPaneID = nil
             }
-            // Keep the displayed pane zoomed (idempotent); also claims ownership
-            // of a zoom left by a previous instance. Skip when desktop took over.
-            if self.compactLayout, !self.paneMapVisible, !self.zoomBusy, !self.desktopActive,
+            // One-time zoom assertion once the initial state arrives (also claims
+            // a zoom left by a previous instance). Later zooms are event-driven.
+            if !self.didInitialZoom, self.compactLayout, !self.paneMapVisible,
                windows.contains(where: { $0.id == current }) {
+                self.didInitialZoom = true
                 await self.ensureZoomed()
                 self.startActivityPoll()
             }
@@ -410,6 +420,7 @@ final class SessionModel: ObservableObject {
         myClientName = nil
         zoomedWindows.removeAll()
         desktopActive = false
+        didInitialZoom = false
         paneMapVisible = false
         windows = []
         currentWindowID = nil
