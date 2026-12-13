@@ -63,6 +63,7 @@ final class PaneContainerView: UIView {
         }
         setNeedsLayout()
         updateBorders()
+        redrawAll()
     }
 
     override func layoutSubviews() {

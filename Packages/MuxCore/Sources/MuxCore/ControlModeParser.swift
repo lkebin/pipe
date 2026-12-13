@@ -118,7 +118,8 @@ public struct ControlModeParser {
         case .bodyEsc:
             if byte == 0x5C { dcs = .none; return [] }   // ESC \ = ST ends wrapper
             // Any other ESC inside the wrapper is content (e.g. capture-pane -e
-            // SGR sequences); keep it and stay in the body.
+            // SGR sequences); keep it and return to the body.
+            dcs = .body
             return [0x1B, byte]
         }
     }

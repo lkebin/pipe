@@ -78,14 +78,40 @@ final class GhosttyTerminalView: UIView, UIKeyInput {
         setNeedsDisplay()
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsDisplay()
+        if window != nil {
+            startRedrawTimer()
+        } else {
+            stopRedrawTimer()
+        }
+    }
+
+    /// Periodic redraw while visible: guarantees fed content appears promptly
+    /// regardless of redraw-trigger races during fast pane switching.
+    private var redrawTimer: Timer?
+    private func startRedrawTimer() {
+        guard redrawTimer == nil else { return }
+        redrawTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            self?.setNeedsDisplay()
+        }
+    }
+    private func stopRedrawTimer() {
+        redrawTimer?.invalidate()
+        redrawTimer = nil
+    }
+
     /// Size the terminal to the pane's EXACT tmux cell dimensions (from the
     /// layout), so cursor positioning matches tmux and content never offsets.
     func applyPaneSize(cols: Int, rows: Int) {
-        guard cols > 0, rows > 0, cols != lastCols || rows != lastRows else { return }
-        lastCols = cols
-        lastRows = rows
-        terminal.resize(cols: cols, rows: rows,
-                        cellWidthPx: Int(cellWidth), cellHeightPx: Int(cellHeight))
+        guard cols > 0, rows > 0 else { return }
+        if cols != lastCols || rows != lastRows {
+            lastCols = cols
+            lastRows = rows
+            terminal.resize(cols: cols, rows: rows,
+                            cellWidthPx: Int(cellWidth), cellHeightPx: Int(cellHeight))
+        }
         setNeedsDisplay()
     }
 

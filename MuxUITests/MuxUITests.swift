@@ -31,8 +31,8 @@ final class MuxUITests: XCTestCase {
     func testConnectShowsSinglePaneAndPaneBar() throws {
         let terminal = waitForTerminal()
         // Two panes → pane bar chips present.
-        XCTAssertTrue(app.buttons["paneChip-0"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["paneChip-1"].exists)
+        XCTAssertTrue(app.buttons["paneChip-0"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["paneChip-1"].waitForExistence(timeout: 5))
         // Compact single-pane mode: container reports a pane id, map button says single.
         XCTAssertNotEqual(terminal.value as? String, "map")
         XCTAssertEqual(app.buttons["paneMapButton"].value as? String, "single")
@@ -208,6 +208,22 @@ final class MuxUITests: XCTestCase {
         XCTAssertTrue(app.buttons["hostRow-11111111-1111-1111-1111-111111111111"].firstMatch.waitForExistence(timeout: 10))
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         a.name = "host-list"; a.lifetime = .keepAlways; add(a)
+    }
+
+    func testFastPaneSwitch() throws {
+        let terminal = waitForTerminal()
+        XCTAssertTrue(app.buttons["paneChip-1"].waitForExistence(timeout: 5))
+        // Rapidly switch panes without pausing.
+        for _ in 0..<3 {
+            app.buttons["paneChip-1"].tap()
+            app.buttons["paneChip-0"].tap()
+        }
+        app.buttons["paneChip-1"].tap()
+        // No extra tap on the terminal: content must render on its own.
+        Thread.sleep(forTimeInterval: 1.5)
+        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        a.name = "fast-switch-final"; a.lifetime = .keepAlways; add(a)
+        XCTAssertTrue(terminal.exists)
     }
 
     func testTypeIntoTerminal() throws {

@@ -57,6 +57,7 @@ final class SessionModel: ObservableObject {
 
     private var myClientName: String?
     private var zoomBusy = false
+    private var focusDebounceTask: Task<Void, Never>?
     private var zoomedWindows: Set<String> = []
     private var desktopActive = false
     private var didInitialZoom = false
@@ -284,11 +285,17 @@ final class SessionModel: ObservableObject {
         lastUserInput = Int(Date().timeIntervalSince1970)
         focusedPaneID = paneID
         if paneMapVisible { paneMapVisible = false }
-        Task {
-            try? await stateModel?.selectPane(paneID)
-            await stateModel?.clearActivity(pane: paneID)
-            await ensureZoomed()
-            startActivityPoll()
+        // Debounce rapid pane switches so zoom/capture commands don't overlap
+        // (overlapping commands race the control-mode response FIFO).
+        focusDebounceTask?.cancel()
+        focusDebounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard let self, !Task.isCancelled else { return }
+            try? await self.stateModel?.selectPane(paneID)
+            await self.stateModel?.clearActivity(pane: paneID)
+            await self.ensureZoomed()
+            self.resyncPane(paneID)
+            self.startActivityPoll()
         }
     }
 
@@ -390,6 +397,27 @@ final class SessionModel: ObservableObject {
         // One command selects + zooms (switches zoom directly, no flicker).
         try? await stateModel.zoomPane(target)
         zoomedWindows.insert(window.id)
+    }
+
+    private var resyncTask: Task<Void, Never>?
+    private func resyncPane(_ paneID: String) {
+        guard let term = paneTerminals[paneID] else { return }
+        resyncTask?.cancel()
+        resyncTask = Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            guard let content = try? await self.client?.capturePane(pane: paneID, includeEscapes: true) else { return }
+            if let pane = self.currentWindow?.panes.first(where: { $0.id == paneID }),
+               let l = pane.layout {
+                term.resize(cols: l.width, rows: l.height,
+                            cellWidthPx: Int(GhosttyTerminalView.cellWidth),
+                            cellHeightPx: Int(GhosttyTerminalView.cellHeight))
+            }
+            term.feed(Array("\u{1b}[2J\u{1b}[H".utf8))
+            term.feed(Array((content.replacingOccurrences(of: "\n", with: "\r\n") + "\r\n").utf8))
+            self.paneRedraws[paneID]?()
+            self.objectWillChange.send()
+        }
     }
 
 
