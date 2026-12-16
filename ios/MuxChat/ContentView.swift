@@ -43,16 +43,23 @@ struct ContentView: View {
 									   description: Text("Run pi with the pi-mux extension to register a session."))
 			}
 			ForEach(client.sessions) { s in
-				VStack(alignment: .leading, spacing: 3) {
-					HStack {
-						Text(s.displayName).font(.headline)
-						Spacer()
-						Text(s.status ?? "")
-							.font(.caption)
-							.foregroundStyle(s.status == "idle" ? .green : .secondary)
+				NavigationLink(value: s.id) {
+					VStack(alignment: .leading, spacing: 3) {
+						HStack {
+							Text(s.displayName).font(.headline)
+							Spacer()
+							Text(s.status ?? "")
+								.font(.caption)
+								.foregroundStyle(s.status == "idle" ? .green : .secondary)
+						}
+						if let cwd = s.cwd { Text(cwd).font(.caption).foregroundStyle(.secondary) }
 					}
-					if let cwd = s.cwd { Text(cwd).font(.caption).foregroundStyle(.secondary) }
 				}
+			}
+		}
+		.navigationDestination(for: String.self) { id in
+			if let s = client.sessions.first(where: { $0.id == id }) {
+				ChatView(session: s)
 			}
 		}
 		.navigationTitle("Sessions")

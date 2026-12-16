@@ -1,0 +1,76 @@
+import Foundation
+
+/// A rendered chat item (user / assistant / tool).
+struct ChatItem: Identifiable, Equatable {
+	enum Kind: Equatable { case user, assistant, tool }
+	let id: String
+	var kind: Kind
+	var text: String = ""
+	var thinking: String = ""
+	var toolName: String = ""
+	var toolArgs: String = ""
+	var toolResult: String = ""
+	var toolError: Bool = false
+	var streaming: Bool = false
+}
+
+/// Parses pi history entries and session events into ChatItems.
+enum ChatParser {
+	/// Extract text from a message `content` (string or block array).
+	static func contentText(_ content: Any?) -> String {
+		if let s = content as? String { return s }
+		if let blocks = content as? [[String: Any]] {
+			return blocks.compactMap { b -> String? in
+				if b["type"] as? String == "text" { return b["text"] as? String }
+				return nil
+			}.joined(separator: "\n")
+		}
+		return ""
+	}
+
+	static func contentThinking(_ content: Any?) -> String {
+		if let blocks = content as? [[String: Any]] {
+			return blocks.compactMap { b -> String? in
+				if b["type"] as? String == "thinking" { return b["thinking"] as? String }
+				return nil
+			}.joined(separator: "\n")
+		}
+		return ""
+	}
+
+	/// Parse a history entry ({type:"message", message:{role,content}}).
+	static func fromEntry(_ entry: [String: Any]) -> ChatItem? {
+		guard entry["type"] as? String == "message",
+			  let msg = entry["message"] as? [String: Any],
+			  let role = msg["role"] as? String else { return nil }
+		let id = entry["id"] as? String ?? UUID().uuidString
+		switch role {
+		case "user":
+			return ChatItem(id: id, kind: .user, text: contentText(msg["content"]))
+		case "assistant":
+			let text = contentText(msg["content"])
+			let thinking = contentThinking(msg["content"])
+			if text.isEmpty && thinking.isEmpty { return nil }
+			return ChatItem(id: id, kind: .assistant, text: text, thinking: thinking)
+		default:
+			return nil // system / toolResult / custom rendered via events or skipped
+		}
+	}
+
+	/// Parse a finalized assistant message_end event.
+	static func fromMessageEnd(_ message: [String: Any]) -> ChatItem? {
+		guard let role = message["role"] as? String else { return nil }
+		let id = (message["timestamp"] as? Int).map(String.init) ?? UUID().uuidString
+		switch role {
+		case "user":
+			return ChatItem(id: "user-\(id)", kind: .user, text: contentText(message["content"]))
+		case "assistant":
+			let text = contentText(message["content"])
+			let thinking = contentThinking(message["content"])
+			if text.isEmpty && thinking.isEmpty { return nil }
+			return ChatItem(id: "asst-\(id)", kind: .assistant, text: text, thinking: thinking)
+		default:
+			return nil
+		}
+	}
+}

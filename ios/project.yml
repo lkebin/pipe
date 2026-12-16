@@ -23,6 +23,17 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: false
+  MuxChatUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [MuxChatUITests]
+    dependencies:
+      - target: MuxChat
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.muxchat.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.9"
 schemes:
   MuxChat:
     build:
@@ -30,3 +41,15 @@ schemes:
         MuxChat: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - MuxChatUITests
+  MuxChatUITests:
+    build:
+      targets:
+        MuxChatUITests: all
+    test:
+      config: Debug
+      targets:
+        - MuxChatUITests

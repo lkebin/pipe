@@ -20,6 +20,9 @@ final class BridgeClient: ObservableObject {
 	@Published var host = "127.0.0.1"
 	@Published var port = "7777"
 	@Published var token = ""
+	@Published var currentSessionID: String?
+	@Published var chatItems: [ChatItem] = []
+	@Published var isRunning = false
 
 	private var task: URLSessionWebSocketTask?
 	private let session = URLSession(configuration: .default)
@@ -41,6 +44,34 @@ final class BridgeClient: ObservableObject {
 	}
 
 	func refresh() { send(["type": "list_sessions"]) }
+
+	func openSession(_ id: String) {
+		currentSessionID = id
+		chatItems = []
+		send(["type": "open_session", "sessionID": id])
+	}
+
+	func closeSession() {
+		if let id = currentSessionID { send(["type": "close_session", "sessionID": id]) }
+		currentSessionID = nil
+		chatItems = []
+	}
+
+	func sendPrompt(_ text: String) {
+		guard let id = currentSessionID, !text.isEmpty else { return }
+		chatItems.append(ChatItem(id: UUID().uuidString, kind: .user, text: text))
+		send(["type": "prompt", "sessionID": id, "message": text])
+	}
+
+	func steer(_ text: String) {
+		guard let id = currentSessionID, !text.isEmpty else { return }
+		send(["type": "steer", "sessionID": id, "message": text])
+	}
+
+	func abort() {
+		guard let id = currentSessionID else { return }
+		send(["type": "abort", "sessionID": id])
+	}
 
 	private func send(_ obj: [String: Any]) {
 		guard let data = try? JSONSerialization.data(withJSONObject: obj),
@@ -78,6 +109,52 @@ final class BridgeClient: ObservableObject {
 			}
 		case "error":
 			state = .failed(obj["error"] as? String ?? "error")
+		case "history":
+			if let entries = obj["entries"] as? [[String: Any]] {
+				chatItems = entries.compactMap { ChatParser.fromEntry($0) }
+			}
+		case "event":
+			handleEvent(obj["event"] as? [String: Any] ?? [:])
+		case "status":
+			isRunning = (obj["status"] as? String) == "running"
+		default:
+			break
+		}
+	}
+
+	private func handleEvent(_ event: [String: Any]) {
+		guard let type = event["type"] as? String else { return }
+		switch type {
+		case "agent_start":
+			isRunning = true
+		case "agent_settled", "agent_end":
+			isRunning = false
+		case "message_end":
+			if let msg = event["message"] as? [String: Any],
+			   let item = ChatParser.fromMessageEnd(msg) {
+				// Replace a streaming placeholder or append.
+				if item.kind == .assistant, let last = chatItems.last, last.streaming {
+					chatItems[chatItems.count - 1] = item
+				} else if !chatItems.contains(where: { $0.id == item.id }) {
+					chatItems.append(item)
+				}
+			}
+		case "message_update":
+			if let ame = event["assistantMessageEvent"] as? [String: Any],
+			   ame["type"] as? String == "text_delta",
+			   let delta = ame["delta"] as? String {
+				if let last = chatItems.last, last.kind == .assistant, last.streaming {
+					chatItems[chatItems.count - 1].text += delta
+				} else {
+					chatItems.append(ChatItem(id: UUID().uuidString, kind: .assistant, text: delta, streaming: true))
+				}
+			}
+		case "tool_execution_end":
+			let name = event["toolName"] as? String ?? "tool"
+			let result = (event["result"] as? String) ?? ""
+			let isErr = (event["isError"] as? Bool) ?? false
+			chatItems.append(ChatItem(id: UUID().uuidString, kind: .tool,
+									  toolName: name, toolResult: result, toolError: isErr))
 		default:
 			break
 		}
