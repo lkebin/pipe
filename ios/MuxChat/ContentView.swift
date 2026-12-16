@@ -1,0 +1,68 @@
+import SwiftUI
+
+struct ContentView: View {
+	@EnvironmentObject private var client: BridgeClient
+
+	var body: some View {
+		NavigationStack {
+			switch client.state {
+			case .connected:
+				sessionList
+			default:
+				connectForm
+			}
+		}
+	}
+
+	private var connectForm: some View {
+		Form {
+			Section("mux-bridge") {
+				TextField("Host", text: $client.host)
+					.textInputAutocapitalization(.never).autocorrectionDisabled()
+				TextField("Port", text: $client.port).keyboardType(.numberPad)
+				TextField("Token", text: $client.token)
+					.textInputAutocapitalization(.never).autocorrectionDisabled()
+			}
+			Section {
+				Button("Connect") { client.connect() }
+			} footer: {
+				if case .failed(let msg) = client.state {
+					Text(msg).foregroundStyle(.red)
+				} else if client.state == .connecting {
+					Text("Connecting…")
+				}
+			}
+		}
+		.navigationTitle("Mux")
+	}
+
+	private var sessionList: some View {
+		List {
+			if client.sessions.isEmpty {
+				ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right",
+									   description: Text("Run pi with the pi-mux extension to register a session."))
+			}
+			ForEach(client.sessions) { s in
+				VStack(alignment: .leading, spacing: 3) {
+					HStack {
+						Text(s.displayName).font(.headline)
+						Spacer()
+						Text(s.status ?? "")
+							.font(.caption)
+							.foregroundStyle(s.status == "idle" ? .green : .secondary)
+					}
+					if let cwd = s.cwd { Text(cwd).font(.caption).foregroundStyle(.secondary) }
+				}
+			}
+		}
+		.navigationTitle("Sessions")
+		.toolbar {
+			ToolbarItem(placement: .topBarTrailing) {
+				Button("Refresh") { client.refresh() }
+			}
+			ToolbarItem(placement: .topBarLeading) {
+				Button("Disconnect") { client.disconnect() }
+			}
+		}
+	}
+}

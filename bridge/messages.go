@@ -1,0 +1,30 @@
+package main
+
+import "encoding/json"
+
+// Wire messages. One JSON object per WS text frame.
+// Extension<->bridge and bridge<->iOS share the same envelope; `type` discriminates.
+
+type SessionMeta struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
+	Model       string `json:"model,omitempty"`
+	SessionFile string `json:"sessionFile,omitempty"`
+	Status      string `json:"status,omitempty"` // idle | running | offline
+}
+
+type Message struct {
+	Type      string          `json:"type"`
+	Role      string          `json:"role,omitempty"` // extension | client
+	Token     string          `json:"token,omitempty"`
+	SessionID string          `json:"sessionID,omitempty"`
+	Session   *SessionMeta    `json:"session,omitempty"`
+	Sessions  []SessionMeta   `json:"sessions,omitempty"`
+	History   json.RawMessage `json:"history,omitempty"`
+	Entries   json.RawMessage `json:"entries,omitempty"`
+	Event     json.RawMessage `json:"event,omitempty"`
+	Message   string          `json:"message,omitempty"`
+	Status    string          `json:"status,omitempty"`
+	Error     string          `json:"error,omitempty"`
+}

@@ -1,0 +1,63 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+
+	"github.com/coder/websocket"
+)
+
+type config struct {
+	Token string `json:"token"`
+}
+
+func loadOrCreateConfig() config {
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".mux-bridge")
+	path := filepath.Join(dir, "config.json")
+	if data, err := os.ReadFile(path); err == nil {
+		var c config
+		if json.Unmarshal(data, &c) == nil && c.Token != "" {
+			return c
+		}
+	}
+	buf := make([]byte, 24)
+	rand.Read(buf)
+	c := config{Token: hex.EncodeToString(buf)}
+	os.MkdirAll(dir, 0o700)
+	data, _ := json.MarshalIndent(c, "", "  ")
+	os.WriteFile(path, data, 0o600)
+	log.Printf("generated new token, stored at %s", path)
+	return c
+}
+
+func main() {
+	listen := flag.String("listen", "127.0.0.1:7777", "listen address")
+	flag.Parse()
+
+	cfg := loadOrCreateConfig()
+	hub := newHub(cfg.Token)
+
+	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			InsecureSkipVerify: true, // allow any origin (local tool)
+		})
+		if err != nil {
+			log.Printf("accept: %v", err)
+			return
+		}
+		c := newConn(ws, hub)
+		c.readPump()
+	})
+
+	log.Printf("mux-bridge listening on %s (token in ~/.mux-bridge/config.json)", *listen)
+	if err := http.ListenAndServe(*listen, nil); err != nil {
+		log.Fatal(err)
+	}
+}

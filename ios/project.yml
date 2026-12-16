@@ -1,0 +1,32 @@
+name: MuxChat
+options:
+  bundleIdPrefix: cn.liukebin
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  MuxChat:
+    type: application
+    platform: iOS
+    sources: [MuxChat]
+    info:
+      path: MuxChat/Info.plist
+      properties:
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Mux connects to the mux-bridge on your local network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.muxchat
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: false
+schemes:
+  MuxChat:
+    build:
+      targets:
+        MuxChat: all
+    run:
+      config: Debug

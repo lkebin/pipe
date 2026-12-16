@@ -1,0 +1,158 @@
+package main
+
+import (
+	"encoding/json"
+	"sync"
+)
+
+// Hub aggregates extension registrations and routes messages between
+// pi extensions (live sessions) and iOS clients.
+type Hub struct {
+	mu         sync.Mutex
+	token      string
+	extensions map[string]*Conn            // sessionID -> extension conn
+	clients    map[*Conn]struct{}          // iOS connections
+	subs       map[*Conn]map[string]bool   // client -> subscribed sessionIDs
+	meta       map[string]SessionMeta      // sessionID -> metadata
+	history    map[string]json.RawMessage  // sessionID -> branch history from register
+}
+
+func newHub(token string) *Hub {
+	return &Hub{
+		token:      token,
+		extensions: make(map[string]*Conn),
+		clients:    make(map[*Conn]struct{}),
+		subs:       make(map[*Conn]map[string]bool),
+		meta:       make(map[string]SessionMeta),
+		history:    make(map[string]json.RawMessage),
+	}
+}
+
+func (h *Hub) handle(c *Conn, m *Message) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	// First message must authenticate and declare role.
+	if c.role == "" {
+		if m.Token != h.token {
+			c.sendMsg(&Message{Type: "error", Error: "invalid token"})
+			c.close()
+			return
+		}
+		switch m.Role {
+		case "extension":
+			c.role = "extension"
+		case "client":
+			c.role = "client"
+			h.clients[c] = struct{}{}
+			c.sendMsg(&Message{Type: "hello_ack"})
+		default:
+			c.sendMsg(&Message{Type: "error", Error: "unknown role"})
+			c.close()
+			return
+		}
+	}
+
+	if c.role == "extension" {
+		h.handleExtension(c, m)
+	} else {
+		h.handleClient(c, m)
+	}
+}
+
+func (h *Hub) handleExtension(c *Conn, m *Message) {
+	switch m.Type {
+	case "register":
+		if m.Session == nil {
+			return
+		}
+		c.sessionID = m.Session.ID
+		h.extensions[c.sessionID] = c
+		meta := *m.Session
+		if meta.Status == "" {
+			meta.Status = "idle"
+		}
+		h.meta[c.sessionID] = meta
+		if m.History != nil {
+			h.history[c.sessionID] = m.History
+		}
+		h.broadcastSessions()
+	case "event":
+		if c.sessionID == "" {
+			return
+		}
+		h.broadcastEvent(c.sessionID, m.Event)
+	case "status":
+		if meta, ok := h.meta[c.sessionID]; ok {
+			meta.Status = m.Status
+			h.meta[c.sessionID] = meta
+			h.broadcastSessions()
+		}
+	}
+}
+
+func (h *Hub) handleClient(c *Conn, m *Message) {
+	switch m.Type {
+	case "list_sessions":
+		list := make([]SessionMeta, 0, len(h.meta))
+		for _, meta := range h.meta {
+			list = append(list, meta)
+		}
+		c.sendMsg(&Message{Type: "sessions", Sessions: list})
+	case "open_session":
+		if h.subs[c] == nil {
+			h.subs[c] = make(map[string]bool)
+		}
+		h.subs[c][m.SessionID] = true
+		if hist, ok := h.history[m.SessionID]; ok {
+			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, Entries: hist})
+		}
+		if meta, ok := h.meta[m.SessionID]; ok {
+			c.sendMsg(&Message{Type: "status", SessionID: m.SessionID, Status: meta.Status})
+		}
+	case "close_session":
+		delete(h.subs[c], m.SessionID)
+	case "prompt", "steer", "abort":
+		if ext, ok := h.extensions[m.SessionID]; ok {
+			ext.sendMsg(&Message{Type: m.Type, SessionID: m.SessionID, Message: m.Message})
+		} else {
+			c.sendMsg(&Message{Type: "error", Error: "session not connected", SessionID: m.SessionID})
+		}
+	}
+}
+
+func (h *Hub) broadcastEvent(sessionID string, event json.RawMessage) {
+	for c := range h.clients {
+		if h.subs[c][sessionID] {
+			c.sendMsg(&Message{Type: "event", SessionID: sessionID, Event: event})
+		}
+	}
+}
+
+func (h *Hub) broadcastSessions() {
+	list := make([]SessionMeta, 0, len(h.meta))
+	for _, meta := range h.meta {
+		list = append(list, meta)
+	}
+	for c := range h.clients {
+		c.sendMsg(&Message{Type: "sessions", Sessions: list})
+	}
+}
+
+func (h *Hub) disconnect(c *Conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c.role == "extension" && c.sessionID != "" {
+		if h.extensions[c.sessionID] == c {
+			delete(h.extensions, c.sessionID)
+			if meta, ok := h.meta[c.sessionID]; ok {
+				meta.Status = "offline"
+				h.meta[c.sessionID] = meta
+			}
+			h.broadcastSessions()
+		}
+	}
+	delete(h.clients, c)
+	delete(h.subs, c)
+	c.close()
+}

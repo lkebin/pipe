@@ -81,7 +81,7 @@ pi TUI 进程N（pi-mux 扩展, TS）──┘
 - 内存态，不持久化（session 实体在 pi 进程）
 
 ### 技术
-- Go stdlib `net/http` + `github.com/coder/websocket`（或 gorilla/websocket）
+- Go stdlib `net/http` + `github.com/coder/websocket`
 - 每连接读写 goroutine + 中央 hub goroutine（channel 路由，避免锁竞争）
 
 ## 5. iOS 客户端（SwiftUI）
@@ -153,6 +153,6 @@ bridge→iOS：
 mux/
   bridge/        Go module（mux-bridge）
   extension/     pi-mux（TS，pi 扩展）
-  ios/           SwiftUI 客户端（或复用现有 Mux target 重构）
+  ios/           SwiftUI 聊天客户端（全新 app，与旧 tmux 代码解耦；旧代码归档保留）
   docs/superpowers/specs/
 ```
