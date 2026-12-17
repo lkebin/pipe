@@ -58,6 +58,7 @@ export default function (pi: ExtensionAPI) {
 	let reconnectDelay = 1000;
 	let stopped = false;
 	let switching = false;
+	let sessionManager: any = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const send = (obj: unknown) => {
@@ -117,6 +118,14 @@ export default function (pi: ExtensionAPI) {
 			case "abort":
 				pi.abort();
 				break;
+			case "get_history": {
+				if (!sessionManager || !meta) break;
+				let entries: unknown[] = [];
+				try { entries = sessionManager.getBranch(); } catch { entries = []; }
+				log("get_history →", entries.length, "entries");
+				send({ type: "history", sessionID: (meta as any).id, entries });
+				break;
+			}
 		}
 	};
 
@@ -127,6 +136,7 @@ export default function (pi: ExtensionAPI) {
 		if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
 		try {
 			const sm = ctx.sessionManager;
+			sessionManager = sm;
 			meta = {
 				id: sm.getSessionId(),
 				name: sm.getSessionName() ?? undefined,

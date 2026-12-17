@@ -82,6 +82,23 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 			return
 		}
 		h.broadcastEvent(c.sessionID, m.Event)
+	case "history":
+		// Fresh history snapshot from the extension (response to get_history).
+		if c.sessionID == "" {
+			return
+		}
+		payload := m.Entries
+		if payload == nil {
+			payload = m.History
+		}
+		if payload != nil {
+			h.history[c.sessionID] = payload
+		}
+		for cl := range h.clients {
+			if h.subs[cl][c.sessionID] {
+				cl.sendMsg(&Message{Type: "history", SessionID: c.sessionID, Entries: payload})
+			}
+		}
 	case "status":
 		if meta, ok := h.meta[c.sessionID]; ok {
 			meta.Status = m.Status
@@ -109,6 +126,11 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		}
 		if meta, ok := h.meta[m.SessionID]; ok {
 			c.sendMsg(&Message{Type: "status", SessionID: m.SessionID, Status: meta.Status})
+		}
+		// Ask the live extension for a fresh snapshot so the client sees the
+		// latest conversation, not just the register-time history.
+		if ext, ok := h.extensions[m.SessionID]; ok {
+			ext.sendMsg(&Message{Type: "get_history", SessionID: m.SessionID})
 		}
 	case "close_session":
 		delete(h.subs[c], m.SessionID)
