@@ -40,6 +40,9 @@ func (c *Conn) writePump() {
 }
 
 func (c *Conn) readPump() {
+	// Session history (register) and event payloads can be large; lift the
+	// default 32KB read limit so long conversations don't get disconnected.
+	c.ws.SetReadLimit(16 << 20) // 16 MiB
 	ctx := context.Background()
 	for {
 		_, data, err := c.ws.Read(ctx)
