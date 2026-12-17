@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/coder/websocket"
 )
+
+//go:embed web/index.html
+var webFS embed.FS
 
 type config struct {
 	Token string `json:"token"`
@@ -56,7 +60,18 @@ func main() {
 		c.readPump()
 	})
 
-	log.Printf("mux-bridge listening on %s (token in ~/.mux-bridge/config.json)", *listen)
+	// Web client (single-page, served from the embedded index.html).
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		data, _ := webFS.ReadFile("web/index.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(data)
+	})
+
+	log.Printf("mux-bridge listening on %s (web UI at http://%s/, token in ~/.mux-bridge/config.json)", *listen, *listen)
 	if err := http.ListenAndServe(*listen, nil); err != nil {
 		log.Fatal(err)
 	}
