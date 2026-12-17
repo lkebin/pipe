@@ -8,9 +8,16 @@
  * Without a token the extension is inert.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { readFileSync } from "node:fs";
+import { readFileSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+const LOG = join(homedir(), ".mux-bridge", "pi-mux.log");
+function log(...args: unknown[]) {
+	try {
+		appendFileSync(LOG, `${new Date().toISOString()} ${args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")}\n`);
+	} catch { /* ignore */ }
+}
 
 // Read shared bridge config (~/.mux-bridge/config.json) so any pi session
 // connects without needing env vars. Env vars override the file.
@@ -42,6 +49,7 @@ export default function (pi: ExtensionAPI) {
 	const fileCfg = readBridgeConfig();
 	const url = process.env.MUX_BRIDGE_URL ?? fileCfg.url ?? "ws://127.0.0.1:7777/ws";
 	const token = process.env.MUX_BRIDGE_TOKEN ?? fileCfg.token;
+	log("factory loaded; token:", token ? "yes" : "NO", "url:", url);
 	if (!token) return; // not configured → inert
 
 	let ws: WebSocket | null = null;
@@ -49,6 +57,8 @@ export default function (pi: ExtensionAPI) {
 	let history: unknown[] = [];
 	let reconnectDelay = 1000;
 	let stopped = false;
+	let switching = false;
+	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const send = (obj: unknown) => {
 		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
@@ -60,14 +70,17 @@ export default function (pi: ExtensionAPI) {
 
 	const connect = () => {
 		if (stopped) return;
+		log("connect attempt →", url);
 		try {
 			ws = new WebSocket(url);
-		} catch {
+		} catch (e) {
+			log("WS create failed:", String(e));
 			scheduleReconnect();
 			return;
 		}
 		ws.onopen = () => {
 			reconnectDelay = 1000;
+			log("WS open; registering", (meta as any)?.id);
 			register();
 		};
 		ws.onmessage = (ev) => {
@@ -79,7 +92,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			handleDownstream(msg);
 		};
-		ws.onclose = () => scheduleReconnect();
+		ws.onclose = () => { log("WS closed; reconnect in", reconnectDelay); scheduleReconnect(); };
 		ws.onerror = () => {
 			try {
 				ws?.close();
@@ -88,8 +101,8 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	const scheduleReconnect = () => {
-		if (stopped) return;
-		setTimeout(connect, reconnectDelay);
+		if (stopped || switching || retryTimer) return;
+		retryTimer = setTimeout(() => { retryTimer = null; connect(); }, reconnectDelay);
 		reconnectDelay = Math.min(reconnectDelay * 2, 15000);
 	};
 
@@ -108,19 +121,28 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
-		const sm = ctx.sessionManager;
-		meta = {
-			id: sm.getSessionId(),
-			name: sm.getSessionName() ?? undefined,
-			cwd: sm.getCwd(),
-			sessionFile: sm.getSessionFile() ?? undefined,
-		};
+		log("session_start reason:", (_event as any)?.reason);
+		stopped = false; // reset on (re)start so resume/new/reload reconnect
+		switching = false;
+		if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
 		try {
-			history = sm.getBranch();
-		} catch {
-			history = [];
+			const sm = ctx.sessionManager;
+			meta = {
+				id: sm.getSessionId(),
+				name: sm.getSessionName() ?? undefined,
+				cwd: sm.getCwd(),
+				sessionFile: sm.getSessionFile() ?? undefined,
+			};
+			try {
+				history = sm.getBranch();
+			} catch {
+				history = [];
+			}
+			log("session meta id:", (meta as any).id);
+			connect();
+		} catch (e) {
+			log("session_start handler failed:", String(e));
 		}
-		connect();
 	});
 
 	for (const name of FORWARDED_EVENTS) {
@@ -130,10 +152,17 @@ export default function (pi: ExtensionAPI) {
 		});
 	}
 
-	pi.on("session_shutdown" as any, async () => {
-		stopped = true;
+	pi.on("session_shutdown" as any, async (_event: any) => {
+		const reason = _event?.reason;
+		log("session_shutdown reason:", reason);
+		// Only a real quit permanently stops us; resume/new/reload/fork will
+		// fire session_start again and must reconnect.
+		if (reason === "quit") stopped = true;
+		else switching = true; // suppress auto-reconnect until next session_start
+		if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
 		try {
 			ws?.close();
 		} catch {}
+		ws = null;
 	});
 }
