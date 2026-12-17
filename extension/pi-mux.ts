@@ -8,6 +8,21 @@
  * Without a token the extension is inert.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+// Read shared bridge config (~/.mux-bridge/config.json) so any pi session
+// connects without needing env vars. Env vars override the file.
+function readBridgeConfig(): { token?: string; url?: string } {
+	try {
+		const raw = readFileSync(join(homedir(), ".mux-bridge", "config.json"), "utf8");
+		const cfg = JSON.parse(raw);
+		return { token: cfg.token, url: cfg.url };
+	} catch {
+		return {};
+	}
+}
 
 const FORWARDED_EVENTS = [
 	"message_start",
@@ -24,8 +39,9 @@ const FORWARDED_EVENTS = [
 ] as const;
 
 export default function (pi: ExtensionAPI) {
-	const url = process.env.MUX_BRIDGE_URL ?? "ws://127.0.0.1:7777/ws";
-	const token = process.env.MUX_BRIDGE_TOKEN;
+	const fileCfg = readBridgeConfig();
+	const url = process.env.MUX_BRIDGE_URL ?? fileCfg.url ?? "ws://127.0.0.1:7777/ws";
+	const token = process.env.MUX_BRIDGE_TOKEN ?? fileCfg.token;
 	if (!token) return; // not configured → inert
 
 	let ws: WebSocket | null = null;
