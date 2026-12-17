@@ -127,10 +127,13 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		if meta, ok := h.meta[m.SessionID]; ok {
 			c.sendMsg(&Message{Type: "status", SessionID: m.SessionID, Status: meta.Status})
 		}
-		// Ask the live extension for a fresh snapshot so the client sees the
-		// latest conversation, not just the register-time history.
+	case "get_history":
+		// Client-driven history request: route to the live extension, which
+		// replies with a fresh "history" snapshot routed back to subscribers.
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			ext.sendMsg(&Message{Type: "get_history", SessionID: m.SessionID})
+		} else if hist, ok := h.history[m.SessionID]; ok {
+			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, Entries: hist})
 		}
 	case "close_session":
 		delete(h.subs[c], m.SessionID)

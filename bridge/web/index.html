@@ -107,6 +107,7 @@ function openSession(id) {
   currentSession = id; streamEl = null;
   $("messages").innerHTML = "";
   send({ type: "open_session", sessionID: id });
+  send({ type: "get_history", sessionID: id });
   renderSessions();
   $("input").disabled = false; $("send").disabled = false;
 }

@@ -49,6 +49,7 @@ final class BridgeClient: ObservableObject {
 		currentSessionID = id
 		chatItems = []
 		send(["type": "open_session", "sessionID": id])
+		send(["type": "get_history", "sessionID": id])
 	}
 
 	func closeSession() {
