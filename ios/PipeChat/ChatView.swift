@@ -312,10 +312,13 @@ struct ChatView: View {
 				Image(systemName: "arrow.up.circle.fill")
 					.font(.system(size: 30))
 					.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))
+					// Full 44pt hit target so long-press isn't missed on a real finger.
+					.frame(width: 44, height: 44)
 					.contentShape(Rectangle())
 					// Long-press menu (running only); a plain tap sends immediately.
+					// Generous maximumDistance tolerates natural finger movement.
 					.gesture(
-						LongPressGesture(minimumDuration: 0.35)
+						LongPressGesture(minimumDuration: 0.35, maximumDistance: 30)
 							.onEnded { _ in
 								guard client.isRunning else { return }
 								withAnimation(.easeInOut(duration: 0.15)) { showSendMenu.toggle() }
@@ -333,8 +336,7 @@ struct ChatView: View {
 					.popover(isPresented: $showSendMenu, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
 						sendMenu
 					}
-					.padding(.trailing, 8)
-					.padding(.bottom, 6)
+					.padding(.trailing, 2)
 			}
 			.liquidGlass(in: .rect(cornerRadius: 22))
 			.padding(.horizontal, 12)
