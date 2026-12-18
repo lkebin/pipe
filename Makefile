@@ -6,7 +6,6 @@ SHELL := /bin/bash
 BRIDGE_DIR   := bridge
 BRIDGE_BIN   := $(BRIDGE_DIR)/pipe-bridge
 LISTEN       := 127.0.0.1:7777
-BRIDGE_LOG   := /tmp/pipe-bridge.log
 
 EXT_SRC      := extension/pi-pipe.ts
 EXT_DST      := $(HOME)/.pi/agent/extensions/pi-pipe.ts
@@ -23,7 +22,7 @@ CONFIG       := $(HOME)/.pipe-bridge/config.json
 PIPE_LOG     := $(HOME)/.pipe-bridge/pi-pipe.log
 
 .DEFAULT_GOAL := help
-.PHONY: help build build-bridge build-ios ios-project run-bridge start-bridge stop-bridge restart-bridge \
+.PHONY: help build build-bridge build-ios ios-project run-bridge \
         install-ext uninstall-ext install-ios launch-ios run-ios test-ios token logs dev clean
 
 help: ## Show this help
@@ -46,21 +45,8 @@ build-ios: ios-project ## Build PipeChat for the simulator
 
 ## —— Bridge run ——
 
-run-bridge: build-bridge ## Run bridge in the foreground
+run-bridge: build-bridge ## Run bridge in the foreground (Ctrl+C to stop)
 	$(BRIDGE_BIN) -listen $(LISTEN)
-
-start-bridge: build-bridge ## Start bridge in the background (log: /tmp/pipe-bridge.log)
-	@pkill -f "pipe-bridge -listen" 2>/dev/null || true
-	@sleep 1
-	@nohup $(BRIDGE_BIN) -listen $(LISTEN) > $(BRIDGE_LOG) 2>&1 &
-	@sleep 2
-	@echo "bridge started on $(LISTEN)"
-	@tail -1 $(BRIDGE_LOG)
-
-stop-bridge: ## Stop the background bridge
-	@pkill -f "pipe-bridge -listen" 2>/dev/null && echo "bridge stopped" || echo "bridge not running"
-
-restart-bridge: stop-bridge start-bridge ## Restart the background bridge
 
 ## —— Extension ——
 
@@ -98,11 +84,11 @@ test-ios: ios-project ## Run PipeChat UI tests
 token: ## Print the bridge token
 	@python3 -c "import json;print(json.load(open('$(CONFIG)'))['token'])" 2>/dev/null || echo "no config yet — run 'make start-bridge' first"
 
-logs: ## Tail bridge + pi-pipe logs
-	@tail -f $(BRIDGE_LOG) $(PIPE_LOG)
+logs: ## Tail the pi-pipe extension log (bridge logs to its foreground terminal)
+	@tail -f $(PIPE_LOG)
 
-dev: start-bridge install-ext launch-ios ## One-shot: bridge + extension + iOS app
-	@echo "dev environment ready — open http://$(LISTEN)/ for the web client"
+dev: install-ext launch-ios ## Install extension + iOS app (run 'make run-bridge' separately)
+	@echo "now run 'make run-bridge' in another terminal; web UI at http://$(LISTEN)/"
 
 clean: ## Remove build artifacts
 	rm -rf $(IOS_DIR)/build $(BRIDGE_BIN)
