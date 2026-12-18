@@ -29,7 +29,7 @@ final class BridgeClient: ObservableObject {
 	@Published var scrollTrigger = 0
 	private var histBefore: String?
 	private var histLoading = false
-	private var historyMode = "replace"
+	private var pendingHistory: [String: (session: String, mode: String)] = [:]
 
 	private var task: URLSessionWebSocketTask?
 	private let session = URLSession(configuration: .default)
@@ -97,23 +97,32 @@ final class BridgeClient: ObservableObject {
 	func openSession(_ id: String) {
 		currentSessionID = id
 		chatItems = []
-		histHasMore = false; histBefore = nil; histLoading = false; historyMode = "replace"
+		histHasMore = false; histBefore = nil; histLoading = false
+		pendingHistory.removeAll()
 		send(["type": "open_session", "sessionID": id])
-		send(["type": "get_history", "sessionID": id, "limit": 100])
+		requestHistory(id, mode: "replace")
+	}
+
+	private func requestHistory(_ id: String, mode: String, before: String? = nil) {
+		let reqId = UUID().uuidString
+		pendingHistory[reqId] = (session: id, mode: mode)
+		var req: [String: Any] = ["type": "get_history", "sessionID": id, "limit": 100, "reqId": reqId]
+		if let b = before { req["before"] = b }
+		send(req)
 	}
 
 	func loadOlder() {
-		guard let id = currentSessionID, histHasMore, !histLoading else { return }
-		histLoading = true; historyMode = "prepend"
-		var req: [String: Any] = ["type": "get_history", "sessionID": id, "limit": 100]
-		if let b = histBefore { req["before"] = b }
-		send(req)
+		guard let id = currentSessionID, histHasMore, !histLoading, let before = histBefore else { return }
+		histLoading = true
+		requestHistory(id, mode: "prepend", before: before)
 	}
 
 	func closeSession() {
 		if let id = currentSessionID { send(["type": "close_session", "sessionID": id]) }
 		currentSessionID = nil
 		chatItems = []
+		pendingHistory.removeAll()
+		histLoading = false
 	}
 
 	func sendPrompt(_ text: String) {
@@ -181,9 +190,8 @@ final class BridgeClient: ObservableObject {
 			refresh()
 			// Restore the open session after a reconnect.
 			if let id = currentSessionID {
-				historyMode = "replace"
-				send(["type": "open_session", "sessionID": id])
-				send(["type": "get_history", "sessionID": id, "limit": 100])
+				pendingHistory.removeAll()
+				requestHistory(id, mode: "replace")
 			}
 		case "sessions":
 			if let arr = obj["sessions"] {
@@ -193,14 +201,18 @@ final class BridgeClient: ObservableObject {
 		case "error":
 			state = .failed(obj["error"] as? String ?? "error")
 		case "history":
+			// Correlate by reqId so stale / foreign pages never clobber the view.
+			guard let reqId = obj["reqId"] as? String, let pending = pendingHistory.removeValue(forKey: reqId) else { break }
+			guard pending.session == currentSessionID else { break }
+			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
 			if let entries = obj["entries"] as? [[String: Any]] {
 				let items = entries.compactMap { ChatParser.fromEntry($0) }
-				if historyMode == "prepend" { chatItems.insert(contentsOf: items, at: 0) }
+				if pending.mode == "prepend" { chatItems.insert(contentsOf: items, at: 0) }
 				else { chatItems = items; scrollTrigger += 1 }
 			}
 			histHasMore = obj["hasMore"] as? Bool ?? false
 			histBefore = obj["before"] as? String
-			histLoading = false; historyMode = "replace"
+			histLoading = false
 		case "thinking":
 			if let entryId = obj["entryId"] as? String,
 			   let idx = chatItems.firstIndex(where: { $0.entryId == entryId }) {
@@ -239,8 +251,7 @@ final class BridgeClient: ObservableObject {
 		case "agent_settled", "agent_end":
 			isRunning = false
 			if type == "agent_settled", let id = currentSessionID {
-				historyMode = "replace"
-				send(["type": "get_history", "sessionID": id, "limit": 100]) // canonicalize live items
+				requestHistory(id, mode: "replace") // canonicalize live items
 			}
 		case "message_end":
 			if let msg = event["message"] as? [String: Any],

@@ -192,7 +192,7 @@ export default function (pi: ExtensionAPI) {
 				const limit = Math.min(Math.max(msg.limit || PAGE, 1), 500);
 				const page = buildPage(branch, limit, msg.before);
 				log("get_history →", page.entries.length, "hasMore", page.hasMore, "total", page.total);
-				send({ type: "history", sessionID: (meta as any).id, entries: page.entries, hasMore: page.hasMore, before: page.before, total: page.total });
+				send({ type: "history", sessionID: (meta as any).id, reqId: msg.reqId, entries: page.entries, hasMore: page.hasMore, before: page.before, total: page.total });
 				break;
 			}
 			case "get_entry": {

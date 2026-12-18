@@ -32,6 +32,7 @@ type Message struct {
 	Before    string          `json:"before,omitempty"`
 	Total     int             `json:"total,omitempty"`
 	Limit     int             `json:"limit,omitempty"`
+	ReqID     string          `json:"reqId,omitempty"`
 	Status    string          `json:"status,omitempty"`
 	Error     string          `json:"error,omitempty"`
 }

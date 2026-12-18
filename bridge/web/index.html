@@ -67,7 +67,8 @@
 const $ = (id) => document.getElementById(id);
 let ws = null, currentSession = null, running = false, sessions = [];
 let streamEl = null;
-let histHasMore = false, histBefore = null, histLoading = false, historyMode = "replace";
+let histHasMore = false, histBefore = null, histLoading = false;
+const pendingHistory = {}; // reqId -> {session, mode}
 const entryEls = {};      // entryId -> {el, entry} for on-demand full re-render
 const entryLoading = {};  // entryId -> bool
 
@@ -88,7 +89,14 @@ function handle(m) {
   switch (m.type) {
     case "hello_ack": setStatus("connected"); send({ type: "list_sessions" }); break;
     case "sessions": sessions = m.sessions || []; renderSessions(); break;
-    case "history": renderHistory(m.entries || [], m.hasMore, m.before, historyMode); historyMode = "replace"; break;
+    case "history": {
+      const pending = m.reqId && pendingHistory[m.reqId];
+      if (!pending) break; // stale / uncorrelated response
+      delete pendingHistory[m.reqId];
+      if (pending.session !== currentSession || m.sessionID !== currentSession) break;
+      renderHistory(m.entries || [], m.hasMore, m.before, pending.mode);
+      break;
+    }
     case "entry": fillEntry(m.entryId, m.entry); break;
     case "status": running = m.status === "running"; updateInputState(); break;
     case "event": handleEvent(m.event || {}); break;
@@ -112,12 +120,20 @@ function renderSessions() {
 
 function openSession(id) {
   currentSession = id; streamEl = null;
-  histHasMore = false; histBefore = null; histLoading = false; historyMode = "replace";
+  histHasMore = false; histBefore = null; histLoading = false;
+  for (const k in pendingHistory) delete pendingHistory[k];
   $("messages").innerHTML = "";
   send({ type: "open_session", sessionID: id });
-  send({ type: "get_history", sessionID: id, limit: 100 });
+  requestHistory(id, "replace");
   renderSessions();
   $("input").disabled = false; $("send").disabled = false;
+}
+function requestHistory(sessionID, mode, before) {
+  const reqId = "req-" + Math.random().toString(36).slice(2) + Date.now();
+  pendingHistory[reqId] = { session: sessionID, mode };
+  const req = { type: "get_history", sessionID, limit: 100, reqId };
+  if (before) req.before = before;
+  send(req);
 }
 
 function contentText(content) {
@@ -152,9 +168,9 @@ function renderHistory(entries, hasMore, before, mode) {
   scrollBottom();
 }
 function loadOlder() {
-  if (!histHasMore || histLoading || !currentSession) return;
-  histLoading = true; historyMode = "prepend";
-  send({ type: "get_history", sessionID: currentSession, limit: 100, before: histBefore });
+  if (!histHasMore || histLoading || !currentSession || !histBefore) return;
+  histLoading = true;
+  requestHistory(currentSession, "prepend", histBefore);
 }
 function renderEntry(e, container) {
   container = container || $("messages");
@@ -234,7 +250,7 @@ function handleEvent(ev) {
     case "agent_settled":
       running = false; updateInputState(); streamEl = null;
       // Canonicalize live items into history entries (with ids) so on-demand works.
-      if (currentSession) { historyMode = "replace"; send({ type: "get_history", sessionID: currentSession, limit: 100 }); }
+      if (currentSession) requestHistory(currentSession, "replace");
       break;
     case "message_end": {
       const msg = ev.message || {};
