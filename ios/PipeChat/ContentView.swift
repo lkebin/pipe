@@ -54,8 +54,17 @@ struct ContentView: View {
 								Text("\(b.host):\(b.port)").font(.caption).foregroundStyle(.secondary)
 							}
 							Spacer()
-							if client.currentBridgeID == b.id && client.state == .connecting {
-								ProgressView()
+							if client.currentBridgeID == b.id {
+								switch client.state {
+								case .connecting:
+									ProgressView()
+								case .failed:
+									Image(systemName: "exclamationmark.circle")
+										.foregroundStyle(.red)
+										.accessibilityLabel("unreachable")
+								default:
+									EmptyView()
+								}
 							}
 						}
 					}

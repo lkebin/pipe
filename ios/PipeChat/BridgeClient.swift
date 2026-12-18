@@ -55,6 +55,11 @@ final class BridgeClient: ObservableObject {
 	private var reconnectTimer: Timer?
 	private var reconnectDelay: TimeInterval = 1
 	private var userDisconnected = false
+	// Give up (show an error) after this many consecutive failed attempts.
+	var connectTimeoutNanos: UInt64 = 6_000_000_000
+	var maxConnectFailures = 2
+	private var failureCount = 0
+	private var connectTimeoutTask: Task<Void, Never>?
 	private static let manualDisconnectKey = "pipe.manualDisconnect"
 	private static let lastBridgeKey = "pipe.lastBridgeID"
 
@@ -98,13 +103,35 @@ final class BridgeClient: ObservableObject {
 		userDisconnected = false
 		UserDefaults.standard.set(false, forKey: Self.manualDisconnectKey)
 		reconnectTimer?.invalidate(); reconnectTimer = nil
+		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
 		task?.cancel(with: .normalClosure, reason: nil)
 		state = .connecting
 		let url = URL(string: "ws://\(host):\(port)/ws")!
-		task = session.webSocketTask(with: url)
-		task?.resume()
-		if let t = task { receive(on: t) }
+		let t = session.webSocketTask(with: url)
+		task = t
+		t.resume()
+		receive(on: t)
 		send(["type": "hello", "role": "client", "token": token])
+		// Don't spin forever on an unreachable bridge: abort the attempt after a timeout.
+		let timeout = connectTimeoutNanos
+		connectTimeoutTask = Task { @MainActor [weak self] in
+			try? await Task.sleep(nanoseconds: timeout)
+			guard let self, !Task.isCancelled, self.state == .connecting, self.task === t else { return }
+			t.cancel(with: .normalClosure, reason: nil)
+			self.task = nil
+			self.handleConnectionFailure()
+		}
+	}
+
+	private func handleConnectionFailure() {
+		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
+		failureCount += 1
+		if failureCount >= maxConnectFailures {
+			reconnectTimer?.invalidate(); reconnectTimer = nil
+			state = .failed("Can't reach \(host):\(port)")
+		} else {
+			scheduleReconnect()
+		}
 	}
 
 	func disconnect() {
@@ -112,6 +139,8 @@ final class BridgeClient: ObservableObject {
 		userDisconnected = true
 		UserDefaults.standard.set(true, forKey: Self.manualDisconnectKey)
 		reconnectTimer?.invalidate(); reconnectTimer = nil
+		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
+		failureCount = 0
 		task?.cancel(with: .normalClosure, reason: nil)
 		task = nil
 		state = .disconnected
@@ -123,6 +152,8 @@ final class BridgeClient: ObservableObject {
 	func connect(to bridge: BridgeProfile) {
 		host = bridge.host; port = bridge.port; token = bridge.token
 		currentBridgeID = bridge.id
+		failureCount = 0
+		reconnectDelay = 1
 		UserDefaults.standard.set(bridge.id.uuidString, forKey: Self.lastBridgeKey)
 		connect()
 	}
@@ -166,6 +197,7 @@ final class BridgeClient: ObservableObject {
 	/// Reconnect if not already connected/connecting (e.g. after foreground).
 	func reconnectIfNeeded() {
 		guard !userDisconnected, state != .connected, state != .connecting else { return }
+		if case .failed = state { failureCount = 0; reconnectDelay = 1 } // fresh attempt
 		connect()
 	}
 
@@ -308,7 +340,7 @@ final class BridgeClient: ObservableObject {
 				guard let self, self.task === t else { return }
 				switch result {
 				case .failure:
-					self.scheduleReconnect()
+					self.handleConnectionFailure()
 				case .success(let message):
 					if case .string(let text) = message { self.handle(text) }
 					self.receive(on: t)
@@ -325,6 +357,8 @@ final class BridgeClient: ObservableObject {
 		case "hello_ack":
 			state = .connected
 			reconnectDelay = 1
+			failureCount = 0
+			connectTimeoutTask?.cancel(); connectTimeoutTask = nil
 			saveCredentials()
 			refresh()
 			// Restore the open session after a reconnect.

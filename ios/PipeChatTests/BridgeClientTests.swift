@@ -179,6 +179,23 @@ final class BridgeClientTests: XCTestCase {
 		}
 	}
 
+	// MARK: - Connection failure handling
+
+	func testConnectFailureGivesUpAndShowsError() async throws {
+		let c = BridgeClient()
+		c.host = "127.0.0.1"; c.port = "1"; c.token = "x"
+		c.connectTimeoutNanos = 200_000_000
+		c.maxConnectFailures = 2
+		c.connect()
+		var failed: String?
+		for _ in 0..<40 {
+			if case .failed(let msg) = c.state { failed = msg; break }
+			try await Task.sleep(nanoseconds: 100_000_000)
+		}
+		XCTAssertNotNil(failed, "should stop retrying and report failure, state=\(c.state)")
+		c.disconnect()
+	}
+
 	// MARK: - Session list ordering
 
 	func testSessionsSorted() {
