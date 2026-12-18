@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-struct SessionInfo: Identifiable, Decodable, Equatable {
+struct SessionInfo: Identifiable, Decodable, Equatable, Hashable {
 	let id: String
 	var name: String?
 	var cwd: String?

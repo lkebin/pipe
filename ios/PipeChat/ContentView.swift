@@ -7,11 +7,19 @@ struct ContentView: View {
 
 	var body: some View {
 		NavigationStack {
-			switch client.state {
-			case .connected:
-				sessionList
-			default:
-				connectForm
+			Group {
+				switch client.state {
+				case .connected:
+					sessionList
+				default:
+					connectForm
+				}
+			}
+			// Destination registered at stack level so it survives root content
+			// switches (state flaps during reconnect) — avoids the yellow
+			// "no matching navigationDestination" placeholder.
+			.navigationDestination(for: SessionInfo.self) { s in
+				ChatView(session: s)
 			}
 		}
 		.onChange(of: scenePhase) { _, phase in
@@ -74,7 +82,7 @@ struct ContentView: View {
 									   description: Text("Run pi with the pi-pipe extension to register a session."))
 			}
 			ForEach(client.sessions) { s in
-				NavigationLink(value: s.id) {
+				NavigationLink(value: s) {
 					VStack(alignment: .leading, spacing: 3) {
 						HStack {
 							Text(s.title).font(.headline).lineLimit(1)
@@ -86,11 +94,6 @@ struct ContentView: View {
 						if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
 					}
 				}
-			}
-		}
-		.navigationDestination(for: String.self) { id in
-			if let s = client.sessions.first(where: { $0.id == id }) {
-				ChatView(session: s)
 			}
 		}
 		.navigationTitle("Sessions")
