@@ -14,23 +14,14 @@ type Hub struct {
 	extensions map[string]*Conn            // sessionID -> extension conn
 	clients    map[*Conn]struct{}          // iOS connections
 	subs       map[*Conn]map[string]bool   // client -> subscribed sessionIDs
-	meta       map[string]SessionMeta      // sessionID -> metadata
-	history    map[string]json.RawMessage  // sessionID -> latest (tail) history page
-	histPage   map[string]pageInfo         // sessionID -> pagination cursor of latest page
+	meta         map[string]SessionMeta      // sessionID -> metadata
 	pending      map[string]pendingHistory // reqId -> requester for in-flight get_history
 	pendingOrder []string                 // FIFO order of pending reqIds (legacy fallback)
-}
-
-type pageInfo struct {
-	HasMore bool
-	Before  string
-	Total   int
 }
 
 type pendingHistory struct {
 	conn    *Conn
 	session string
-	latest  bool // request had no `before` cursor (i.e. tail/latest page)
 }
 
 func newHub(token string) *Hub {
@@ -40,8 +31,6 @@ func newHub(token string) *Hub {
 		clients:      make(map[*Conn]struct{}),
 		subs:         make(map[*Conn]map[string]bool),
 		meta:         make(map[string]SessionMeta),
-		history:      make(map[string]json.RawMessage),
-		histPage:     make(map[string]pageInfo),
 		pending:      make(map[string]pendingHistory),
 		pendingOrder: nil,
 	}
@@ -102,10 +91,6 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 			meta.Status = "idle"
 		}
 		h.meta[c.sessionID] = meta
-		if m.History != nil {
-			h.history[c.sessionID] = m.History
-			h.histPage[c.sessionID] = pageInfo{HasMore: m.HasMore, Before: m.Before, Total: m.Total}
-		}
 		h.broadcastSessions()
 	case "event":
 		if c.sessionID == "" {
@@ -114,7 +99,7 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		h.broadcastEvent(c.sessionID, m.Event)
 	case "history":
 		// History page from the extension (response to get_history). Route it
-		// back ONLY to the requester; only tail pages refresh the cache.
+		// back ONLY to the requester; the bridge keeps no copy.
 		if c.sessionID == "" {
 			return
 		}
@@ -132,10 +117,6 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 				}
 			}
 			if m.ReqID == "" {
-				if payload != nil && m.Before == "" {
-					h.history[c.sessionID] = payload
-					h.histPage[c.sessionID] = pageInfo{HasMore: m.HasMore, Before: m.Before, Total: m.Total}
-				}
 				return
 			}
 		}
@@ -144,10 +125,6 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 			return // request already gone (client disconnected / stale)
 		}
 		h.dropPending(m.ReqID)
-		if p.latest && payload != nil {
-			h.history[c.sessionID] = payload
-			h.histPage[c.sessionID] = pageInfo{HasMore: m.HasMore, Before: m.Before, Total: m.Total}
-		}
 		p.conn.sendMsg(&Message{Type: "history", SessionID: c.sessionID, ReqID: m.ReqID, Entries: payload, HasMore: m.HasMore, Before: m.Before, Total: m.Total})
 	case "thinking":
 		// On-demand full thinking for one entry, routed back to subscribers.
@@ -193,9 +170,7 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 			h.subs[c] = make(map[string]bool)
 		}
 		h.subs[c][m.SessionID] = true
-		// Cached history is NOT pushed here: the client requests the fresh page
-		// itself via get_history (correlated by reqId), which also handles the
-		// offline fallback. Pushing a cache that may be stale caused races.
+		// No history push here: the client fetches pages itself via get_history.
 		if meta, ok := h.meta[m.SessionID]; ok {
 			c.sendMsg(&Message{Type: "status", SessionID: m.SessionID, Status: meta.Status})
 		}
@@ -207,12 +182,12 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 			reqID = fmt.Sprintf("srv-%d", len(h.pending)+1)
 		}
 		if ext, ok := h.extensions[m.SessionID]; ok {
-			h.pending[reqID] = pendingHistory{conn: c, session: m.SessionID, latest: m.Before == ""}
+			h.pending[reqID] = pendingHistory{conn: c, session: m.SessionID}
 			h.pendingOrder = append(h.pendingOrder, reqID)
 			ext.sendMsg(&Message{Type: "get_history", SessionID: m.SessionID, Limit: m.Limit, Before: m.Before, ReqID: reqID})
-		} else if hist, ok := h.history[m.SessionID]; ok {
-			hpg := h.histPage[m.SessionID]
-			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, ReqID: reqID, Entries: hist, HasMore: hpg.HasMore, Before: hpg.Before, Total: hpg.Total})
+		} else {
+			// Extension offline — no history available (bridge caches nothing).
+			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, ReqID: reqID, Entries: json.RawMessage("[]"), HasMore: false, Total: 0})
 		}
 	case "get_thinking":
 		if ext, ok := h.extensions[m.SessionID]; ok {

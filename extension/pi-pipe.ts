@@ -56,7 +56,6 @@ export default function (pi: ExtensionAPI) {
 
 	let ws: WebSocket | null = null;
 	let meta: Record<string, unknown> | null = null;
-	let history: unknown[] = [];
 	let reconnectDelay = 1000;
 	let stopped = false;
 	let switching = false;
@@ -132,8 +131,8 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	const register = () => {
-		const page = buildPage(history, PAGE);
-		send({ type: "register", role: "extension", token, session: meta, history: page.entries, hasMore: page.hasMore, before: page.before, total: page.total, status: "idle" });
+		// No history in register: bridge is a pure router, clients fetch pages via get_history.
+		send({ type: "register", role: "extension", token, session: meta, status: "idle" });
 	};
 
 	const connect = () => {
@@ -239,9 +238,9 @@ export default function (pi: ExtensionAPI) {
 				sessionFile: sm.getSessionFile() ?? undefined,
 			};
 			try {
-				history = sm.getBranch();
+				sm.getBranch();
 			} catch {
-				history = [];
+				/* ignore */
 			}
 			log("session meta id:", (meta as any).id);
 			connect();
