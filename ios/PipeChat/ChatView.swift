@@ -8,35 +8,29 @@ struct ChatView: View {
 
 	var body: some View {
 		VStack(spacing: 0) {
-			ScrollViewReader { proxy in
-				ScrollView {
-					LazyVStack(alignment: .leading, spacing: 10) {
-						if client.histHasMore {
-							HStack(spacing: 6) {
-								Spacer()
-								ProgressView().controlSize(.small)
-								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
-								Spacer()
-							}
-							.onAppear { client.loadOlder() }
+			ScrollView {
+				// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
+				// above the final bubble's measured height (half-clipped last message).
+				VStack(alignment: .leading, spacing: 10) {
+					if client.histHasMore {
+						HStack(spacing: 6) {
+							Spacer()
+							ProgressView().controlSize(.small)
+							Text("Loading older…").font(.caption).foregroundStyle(.secondary)
+							Spacer()
 						}
-						ForEach(client.chatItems) { item in
-							bubble(item).id(item.id)
-						}
+						.onAppear { client.loadOlder() }
 					}
-					.padding(12)
-				}
-				.scrollDismissesKeyboard(.immediately)
-				.defaultScrollAnchor(.bottom)
-				.onChange(of: client.scrollTrigger) { _, _ in
-					// Defer so the LazyVStack has realized the newly replaced items.
-					Task { @MainActor in
-						try? await Task.sleep(nanoseconds: 60_000_000)
-						guard let target = client.chatItems.last else { return }
-						proxy.scrollTo(target.id, anchor: .bottom)
+					ForEach(client.chatItems) { item in
+						bubble(item).id(item.id)
 					}
 				}
+				.padding(12)
 			}
+			.scrollDismissesKeyboard(.immediately)
+			// Layout anchored to the bottom: initial position is the latest message
+			// and content growth (streaming) stays pinned at the bottom.
+			.defaultScrollAnchor(.bottom)
 			inputBar
 		}
 		.navigationTitle("")

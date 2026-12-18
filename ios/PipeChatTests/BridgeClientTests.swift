@@ -113,8 +113,6 @@ final class BridgeClientTests: XCTestCase {
 		let c = BridgeClient()
 		c.openSession("s1")
 		replyHistory(c, session: "s1", entries: [])
-		let before = c.scrollTrigger
-
 		for chunk in ["Hel", "lo ", "world"] {
 			send(c, ["type": "event", "sessionID": "s1",
 			          "event": ["type": "message_update",
@@ -126,7 +124,6 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.chatItems.count, 1)
 		XCTAssertEqual(c.chatItems.last?.text, "Hello world")
 		XCTAssertEqual(c.chatItems.last?.streaming, true)
-		XCTAssertEqual(c.scrollTrigger, before + 1, "one publish + scroll per batch")
 	}
 
 	func testMessageEndReplacesStreamingBubble() async throws {

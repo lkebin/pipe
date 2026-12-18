@@ -28,7 +28,6 @@ final class BridgeClient: ObservableObject {
 	@Published var chatItems: [ChatItem] = []
 	@Published var isRunning = false
 	@Published var histHasMore = false
-	@Published var scrollTrigger = 0
 	private var histBefore: String?
 	private var histLoading = false
 	var pendingHistory: [String: (session: String, mode: String)] = [:]
@@ -69,7 +68,6 @@ final class BridgeClient: ObservableObject {
 		} else {
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .assistant, text: chunk, streaming: true))
 		}
-		scrollTrigger += 1
 	}
 
 	private func discardPendingDelta() {
@@ -330,7 +328,6 @@ final class BridgeClient: ObservableObject {
 				state = .failed(msg)
 			} else if let sid = obj["sessionID"] as? String, sid == currentSessionID {
 				chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✗ \(msg)"))
-				scrollTrigger += 1
 			}
 		case "history":
 			// Correlate by reqId so stale / foreign pages never clobber the view.
@@ -340,7 +337,7 @@ final class BridgeClient: ObservableObject {
 			if let entries = obj["entries"] as? [[String: Any]] {
 				let items = entries.compactMap { ChatParser.fromEntry($0) }
 				if pending.mode == "prepend" { chatItems.insert(contentsOf: items, at: 0) }
-				else { discardPendingDelta(); chatItems = items; scrollTrigger += 1 }
+				else { discardPendingDelta(); chatItems = items }
 			}
 			histHasMore = obj["hasMore"] as? Bool ?? false
 			histBefore = obj["before"] as? String
@@ -401,7 +398,6 @@ final class BridgeClient: ObservableObject {
 				} else if !chatItems.contains(where: { $0.id == item.id }) {
 					chatItems.append(item)
 				}
-				scrollTrigger += 1
 			}
 		case "message_update":
 			if let ame = event["assistantMessageEvent"] as? [String: Any],
@@ -415,17 +411,14 @@ final class BridgeClient: ObservableObject {
 			let isErr = (event["isError"] as? Bool) ?? false
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .tool,
 									  toolName: name, toolError: isErr, toolTruncated: true))
-			scrollTrigger += 1
 		case "session_compact":
 			let reason = event["reason"] as? String ?? ""
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✓ Compacted (\(reason))"))
-			scrollTrigger += 1
 		case "session_compact_failed":
 			let aborted = event["aborted"] as? Bool ?? false
 			let err = event["errorMessage"] as? String ?? ""
 			let msg = aborted ? "Compact cancelled" : "Compact failed: \(err)"
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✗ \(msg)"))
-			scrollTrigger += 1
 		default:
 			break
 		}
