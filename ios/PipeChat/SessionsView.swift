@@ -41,11 +41,6 @@ struct SessionsView: View {
 						.lineLimit(1)
 				}
 			}
-			if case .connected = client.state {
-				ToolbarItem(placement: .topBarTrailing) {
-					Button("Refresh") { client.refresh() }
-				}
-			}
 		}
 		.onAppear {
 			// Connect when entering (or re-entering after a failure); keep the
@@ -77,6 +72,11 @@ struct SessionsView: View {
 					}
 				}
 			}
+		}
+		.refreshable {
+			client.refresh()
+			// Give the bridge a beat to answer before the spinner retracts.
+			try? await Task.sleep(nanoseconds: 400_000_000)
 		}
 	}
 
