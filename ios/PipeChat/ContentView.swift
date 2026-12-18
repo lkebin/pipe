@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
 	@EnvironmentObject private var client: BridgeClient
+	@Environment(\.scenePhase) private var scenePhase
 
 	var body: some View {
 		NavigationStack {
@@ -11,6 +12,9 @@ struct ContentView: View {
 			default:
 				connectForm
 			}
+		}
+		.onChange(of: scenePhase) { _, phase in
+			if phase == .active { client.checkConnection() }
 		}
 	}
 

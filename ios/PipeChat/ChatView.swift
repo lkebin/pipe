@@ -170,30 +170,60 @@ struct ChatView: View {
 		.background(Color(.secondarySystemBackground))
 	}
 
+	private var canSend: Bool {
+		!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+	}
+
 	private var inputBar: some View {
 		VStack(spacing: 6) {
 			if input.hasPrefix("/") { commandBar }
-			HStack(alignment: .bottom, spacing: 10) {
+			ZStack(alignment: .bottomTrailing) {
 				TextField("Message…", text: $input, axis: .vertical)
 					.textFieldStyle(.plain)
 					.font(.body)
 					.lineLimit(1...6)
-					.padding(.horizontal, 14).padding(.vertical, 10)
-					.background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
+					.padding(.leading, 16)
+					.padding(.trailing, client.isRunning ? 92 : 52)
+					.padding(.vertical, 10)
+					.frame(minHeight: 44, alignment: .bottom)
 					.accessibilityIdentifier("chatInput")
 					.onSubmit(submit)
-				if client.isRunning {
-					Button { client.abort() } label: { Image(systemName: "stop.circle.fill").font(.title2) }
+				HStack(spacing: 6) {
+					if client.isRunning {
+						Button { client.steer(input); input = "" } label: {
+							Image(systemName: "arrow.turn.down.right.circle.fill").font(.system(size: 30))
+						}
+						.foregroundStyle(.secondary)
+						Button { client.abort() } label: {
+							Image(systemName: "stop.circle.fill").font(.system(size: 30))
+						}
 						.foregroundStyle(.red)
-					Button { client.steer(input); input = "" } label: { Image(systemName: "arrow.turn.down.right.circle.fill").font(.title2) }
-				} else {
-					Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-						.disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+					} else {
+						Button(action: submit) {
+							Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+						}
+						.foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+						.disabled(!canSend)
 						.accessibilityIdentifier("sendButton")
+					}
 				}
+				.padding(.trailing, 8)
+				.padding(.bottom, 6)
 			}
-			.padding(.horizontal, 12).padding(.vertical, 8)
+			.liquidGlass(in: .rect(cornerRadius: 22))
+			.padding(.horizontal, 12)
+			.padding(.vertical, 8)
 		}
-		.background(.bar)
+	}
+}
+
+extension View {
+	/// Liquid Glass on iOS 26+, ultra-thin material fallback earlier.
+	@ViewBuilder func liquidGlass<S: Shape>(in shape: S) -> some View {
+		if #available(iOS 26.0, *) {
+			glassEffect(.regular, in: shape)
+		} else {
+			background(.ultraThinMaterial, in: shape)
+		}
 	}
 }

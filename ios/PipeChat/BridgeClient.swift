@@ -33,8 +33,14 @@ final class BridgeClient: ObservableObject {
 
 	private var task: URLSessionWebSocketTask?
 	private let session = URLSession(configuration: .default)
+	private var reconnectTimer: Timer?
+	private var reconnectDelay: TimeInterval = 1
+	private var userDisconnected = false
 
 	func connect() {
+		userDisconnected = false
+		reconnectTimer?.invalidate(); reconnectTimer = nil
+		task?.cancel(with: .normalClosure, reason: nil)
 		state = .connecting
 		let url = URL(string: "ws://\(host):\(port)/ws")!
 		task = session.webSocketTask(with: url)
@@ -44,10 +50,46 @@ final class BridgeClient: ObservableObject {
 	}
 
 	func disconnect() {
+		userDisconnected = true
+		reconnectTimer?.invalidate(); reconnectTimer = nil
 		task?.cancel(with: .normalClosure, reason: nil)
 		task = nil
 		state = .disconnected
 		sessions = []
+	}
+
+	/// Reconnect if not already connected/connecting (e.g. after foreground).
+	func reconnectIfNeeded() {
+		guard !userDisconnected, state != .connected, state != .connecting else { return }
+		connect()
+	}
+
+	/// Foreground liveness check: ping a live socket; reconnect if dead or down.
+	func checkConnection() {
+		guard !userDisconnected else { return }
+		if state == .connected {
+			task?.sendPing { [weak self] error in
+				Task { @MainActor in
+					guard let self else { return }
+					if error != nil { self.connect() }
+				}
+			}
+		} else {
+			reconnectIfNeeded()
+		}
+	}
+
+	private func scheduleReconnect() {
+		guard !userDisconnected, reconnectTimer == nil else { return }
+		state = .disconnected
+		reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectDelay, repeats: false) { [weak self] _ in
+			Task { @MainActor in
+				guard let self else { return }
+				self.reconnectTimer = nil
+				self.connect()
+			}
+		}
+		reconnectDelay = min(reconnectDelay * 2, 15)
 	}
 
 	func refresh() { send(["type": "list_sessions"]) }
@@ -118,8 +160,8 @@ final class BridgeClient: ObservableObject {
 			Task { @MainActor in
 				guard let self else { return }
 				switch result {
-				case .failure(let error):
-					self.state = .failed(error.localizedDescription)
+				case .failure:
+					self.scheduleReconnect()
 				case .success(let message):
 					if case .string(let text) = message { self.handle(text) }
 					self.receive()
@@ -135,7 +177,14 @@ final class BridgeClient: ObservableObject {
 		switch type {
 		case "hello_ack":
 			state = .connected
+			reconnectDelay = 1
 			refresh()
+			// Restore the open session after a reconnect.
+			if let id = currentSessionID {
+				historyMode = "replace"
+				send(["type": "open_session", "sessionID": id])
+				send(["type": "get_history", "sessionID": id, "limit": 100])
+			}
 		case "sessions":
 			if let arr = obj["sessions"] {
 				let d = try? JSONSerialization.data(withJSONObject: arr)
