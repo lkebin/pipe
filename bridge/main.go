@@ -13,10 +13,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
+	"os/signal"
+	"syscall"
 
 	"github.com/coder/websocket"
-	"github.com/grandcat/zeroconf"
 )
 
 //go:embed web/index.html
@@ -77,37 +77,24 @@ func main() {
 	})
 
 	// Advertise on the LAN via Bonjour when listening on a reachable address.
+	stopBonjour := func() {}
 	if host, portStr, err := net.SplitHostPort(*listen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
 		port, _ := strconv.Atoi(portStr)
 		hostname, _ := os.Hostname()
 		if hostname == "" {
 			hostname = "pipe-bridge"
 		}
-		instance := "pipe-bridge on " + hostname
-		advertise := func() (*zeroconf.Server, error) {
-			return zeroconf.Register(instance, "_pipe-bridge._tcp", "local.", port, []string{"proto=1"}, nil)
-		}
-		server, err := advertise()
-		if err != nil {
-			log.Printf("Bonjour advertise failed: %v", err)
-		} else {
-			log.Printf("Bonjour: advertising _pipe-bridge._tcp on port %d", port)
-			// Re-register periodically: registrations can silently die across
-			// sleep/wake or network changes, leaving the bridge undiscoverable.
-			// mDNS traffic is a few UDP packets per cycle — negligible cost.
-			go func() {
-				for range time.Tick(15 * time.Second) {
-					server.Shutdown()
-					ns, e := advertise()
-					if e != nil {
-						log.Printf("Bonjour re-advertise failed: %v", e)
-						continue
-					}
-					server = ns
-				}
-			}()
-		}
+		stopBonjour = startBonjour("pipe-bridge on "+hostname, port)
 	}
+
+	// Kill the dns-sd child cleanly on SIGINT/SIGTERM.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		stopBonjour()
+		os.Exit(0)
+	}()
 
 	log.Printf("pipe-bridge listening on %s (web UI at http://%s/, token in ~/.pipe-bridge/config.json)", *listen, *listen)
 	// Print reachable IPv4 addresses (LAN / VPN) so it's obvious what to enter
