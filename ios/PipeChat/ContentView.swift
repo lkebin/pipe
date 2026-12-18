@@ -119,7 +119,7 @@ struct ContentView: View {
 							Spacer()
 							Text(s.status ?? "")
 								.font(.caption)
-								.foregroundStyle(s.status == "idle" ? .green : .secondary)
+								.foregroundStyle(s.status == "running" ? .green : .secondary)
 						}
 						if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
 					}

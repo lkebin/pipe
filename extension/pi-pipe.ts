@@ -56,6 +56,7 @@ export default function (pi: ExtensionAPI) {
 
 	let ws: WebSocket | null = null;
 	let meta: Record<string, unknown> | null = null;
+	let running = false;
 	let reconnectDelay = 1000;
 	let stopped = false;
 	let switching = false;
@@ -132,7 +133,7 @@ export default function (pi: ExtensionAPI) {
 
 	const register = () => {
 		// No history in register: bridge is a pure router, clients fetch pages via get_history.
-		send({ type: "register", role: "extension", token, session: meta, status: "idle" });
+		send({ type: "register", role: "extension", token, session: meta, status: running ? "running" : "idle" });
 	};
 
 	const connect = () => {
@@ -244,6 +245,11 @@ export default function (pi: ExtensionAPI) {
 			const sm = ctx.sessionManager;
 			sessionManager = sm;
 			ctxRef = ctx;
+			try {
+				running = !ctx.isIdle();
+			} catch {
+				running = false;
+			}
 			meta = {
 				id: sm.getSessionId(),
 				name: sm.getSessionName() ?? undefined,
@@ -268,6 +274,14 @@ export default function (pi: ExtensionAPI) {
 			const clean = sanitizeEvent(event);
 			if (clean === null) return;
 			send({ type: "event", sessionID: (meta as any).id, event: clean });
+			// Report running/idle transitions so clients (session list, status) reflect them.
+			if (name === "agent_start" && !running) {
+				running = true;
+				send({ type: "status", sessionID: (meta as any).id, status: "running" });
+			} else if (name === "agent_settled" && running) {
+				running = false;
+				send({ type: "status", sessionID: (meta as any).id, status: "idle" });
+			}
 		});
 	}
 

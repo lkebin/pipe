@@ -451,3 +451,28 @@ func TestPingKeepsHealthyConnection(t *testing.T) {
 		t.Fatalf("healthy session should survive pings, got %v", list)
 	}
 }
+
+func TestExtensionStatusBroadcast(t *testing.T) {
+	env := newTestEnv(t)
+	ext := env.dialExtension(t, "s1")
+	client := env.dialClient(t)
+	ext.send(map[string]any{"type": "status", "sessionID": "s1", "status": "running"})
+	// sessions broadcast should carry running
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		client.send(map[string]any{"type": "list_sessions"})
+		m := client.expect("sessions")
+		list, _ := m["sessions"].([]any)
+		if len(list) == 1 && list[0].(map[string]any)["status"] == "running" {
+			// open_session status also reports running
+			client.send(map[string]any{"type": "open_session", "sessionID": "s1"})
+			st := client.expect("status")
+			if st["status"] != "running" {
+				t.Fatalf("open_session status = %v", st)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("running status not propagated")
+}
