@@ -74,6 +74,11 @@ final class BridgeClient: ObservableObject {
 		send(["type": "abort", "sessionID": id])
 	}
 
+	func requestThinking(_ entryId: String) {
+		guard let id = currentSessionID, !entryId.isEmpty else { return }
+		send(["type": "get_thinking", "sessionID": id, "entryId": entryId])
+	}
+
 	private func send(_ obj: [String: Any]) {
 		guard let data = try? JSONSerialization.data(withJSONObject: obj),
 			  let str = String(data: data, encoding: .utf8) else { return }
@@ -113,6 +118,12 @@ final class BridgeClient: ObservableObject {
 		case "history":
 			if let entries = obj["entries"] as? [[String: Any]] {
 				chatItems = entries.compactMap { ChatParser.fromEntry($0) }
+			}
+		case "thinking":
+			if let entryId = obj["entryId"] as? String,
+			   let idx = chatItems.firstIndex(where: { $0.entryId == entryId }) {
+				chatItems[idx].thinking = obj["thinking"] as? String ?? ""
+				chatItems[idx].thinkingTruncated = false
 			}
 		case "event":
 			handleEvent(obj["event"] as? [String: Any] ?? [:])

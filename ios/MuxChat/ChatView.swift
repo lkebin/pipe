@@ -40,7 +40,16 @@ struct ChatView: View {
 			}
 		case .assistant:
 			VStack(alignment: .leading, spacing: 6) {
-				if !item.thinking.isEmpty {
+				if item.thinkingTruncated {
+					Button {
+						client.requestThinking(item.entryId)
+					} label: {
+						Label("Thinking (\(item.thinkingChars) chars)", systemImage: "brain")
+							.font(.caption)
+							.foregroundStyle(.secondary)
+					}
+					.buttonStyle(.plain)
+				} else if !item.thinking.isEmpty {
 					DisclosureGroup("Thinking") {
 						Text(item.thinking).font(.caption).foregroundStyle(.secondary)
 					}

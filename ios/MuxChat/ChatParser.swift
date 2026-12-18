@@ -7,6 +7,9 @@ struct ChatItem: Identifiable, Equatable {
 	var kind: Kind
 	var text: String = ""
 	var thinking: String = ""
+	var thinkingTruncated: Bool = false
+	var thinkingChars: Int = 0
+	var entryId: String = ""
 	var toolName: String = ""
 	var toolArgs: String = ""
 	var toolResult: String = ""
@@ -38,6 +41,16 @@ enum ChatParser {
 		return ""
 	}
 
+	/// Truncated thinking stub from history ({type:"thinking", truncated:true, chars:N}).
+	static func thinkingStub(_ content: Any?) -> (truncated: Bool, chars: Int) {
+		if let blocks = content as? [[String: Any]] {
+			for b in blocks where b["type"] as? String == "thinking" && (b["truncated"] as? Bool == true) {
+				return (true, b["chars"] as? Int ?? 0)
+			}
+		}
+		return (false, 0)
+	}
+
 	/// Parse a history entry ({type:"message", message:{role,content}}).
 	static func fromEntry(_ entry: [String: Any]) -> ChatItem? {
 		guard entry["type"] as? String == "message",
@@ -50,8 +63,10 @@ enum ChatParser {
 		case "assistant":
 			let text = contentText(msg["content"])
 			let thinking = contentThinking(msg["content"])
-			if text.isEmpty && thinking.isEmpty { return nil }
-			return ChatItem(id: id, kind: .assistant, text: text, thinking: thinking)
+			let stub = thinkingStub(msg["content"])
+			if text.isEmpty && thinking.isEmpty && !stub.truncated { return nil }
+			return ChatItem(id: id, kind: .assistant, text: text, thinking: thinking,
+							thinkingTruncated: stub.truncated, thinkingChars: stub.chars, entryId: id)
 		default:
 			return nil // system / toolResult / custom rendered via events or skipped
 		}

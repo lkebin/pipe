@@ -34,7 +34,9 @@
   .msg.tool .tname { font-weight: 600; font-family: ui-monospace, monospace; }
   .msg.tool pre { margin: 6px 0 0; max-height: 200px; overflow: auto; font-size: 11px; opacity: .8; }
   .msg.tool.error { border-color: #dc2626; }
-  .thinking { font-size: 12px; opacity: .6; font-style: italic; }
+  .thinking { font-size: 12px; opacity: .6; font-style: italic; white-space: pre-wrap; }
+  .thinking-toggle { cursor: pointer; opacity: .8; }
+  .thinking-toggle:hover { opacity: 1; text-decoration: underline; }
   #inputbar { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #8884; }
   #input { flex: 1; padding: 8px 10px; border: 1px solid #8886; border-radius: 8px; background: transparent; color: inherit; resize: none; font: inherit; }
   .empty { opacity: .5; text-align: center; margin-top: 40px; }
@@ -64,6 +66,7 @@
 const $ = (id) => document.getElementById(id);
 let ws = null, currentSession = null, running = false, sessions = [];
 let streamEl = null;
+const thinkingPending = {}; // entryId -> placeholder element awaiting full thinking
 
 function setStatus(s) { $("status").textContent = s; }
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
@@ -83,6 +86,7 @@ function handle(m) {
     case "hello_ack": setStatus("connected"); send({ type: "list_sessions" }); break;
     case "sessions": sessions = m.sessions || []; renderSessions(); break;
     case "history": renderHistory(m.entries || []); break;
+    case "thinking": fillThinking(m.entryId, m.thinking || ""); break;
     case "status": running = m.status === "running"; updateInputState(); break;
     case "event": handleEvent(m.event || {}); break;
     case "error": setStatus("error: " + m.error); break;
@@ -118,8 +122,12 @@ function contentText(content) {
   return "";
 }
 function contentThinking(content) {
-  if (Array.isArray(content)) return content.filter(b => b.type === "thinking").map(b => b.thinking).join("\n");
+  if (Array.isArray(content)) return content.filter(b => b.type === "thinking" && typeof b.thinking === "string").map(b => b.thinking).join("\n");
   return "";
+}
+function thinkingStubChars(content) {
+  if (Array.isArray(content)) { const b = content.find(b => b.type === "thinking" && b.truncated); if (b) return b.chars || 0; }
+  return 0;
 }
 
 function renderHistory(entries) {
@@ -130,7 +138,8 @@ function renderHistory(entries) {
     if (role === "user") addBubble("user", contentText(e.message.content));
     else if (role === "assistant") {
       const t = contentText(e.message.content), th = contentThinking(e.message.content);
-      if (t || th) addAssistant(t, th);
+      const stub = thinkingStubChars(e.message.content);
+      if (t || th || stub) addAssistant(t, th, e.id, stub);
     }
   }
   scrollBottom();
@@ -144,14 +153,35 @@ function addBubble(kind, text) {
   scrollBottom();
   return div;
 }
-function addAssistant(text, thinking) {
+function addAssistant(text, thinking, entryId, stubChars) {
   const div = document.createElement("div");
   div.className = "msg assistant";
-  if (thinking) { const th = document.createElement("div"); th.className = "thinking"; th.textContent = "💭 " + thinking; div.appendChild(th); }
+  if (thinking) {
+    const th = document.createElement("div"); th.className = "thinking"; th.textContent = "💭 " + thinking; div.appendChild(th);
+  } else if (stubChars && entryId) {
+    const th = document.createElement("div"); th.className = "thinking thinking-toggle";
+    th.textContent = `💭 Thinking (${stubChars} chars) ▸`;
+    th.onclick = () => requestThinking(entryId, th);
+    div.appendChild(th);
+  }
   const body = document.createElement("div"); body.textContent = text; div.appendChild(body);
   $("messages").appendChild(div);
   scrollBottom();
   return div;
+}
+function requestThinking(entryId, el) {
+  if (thinkingPending[entryId]) return;
+  thinkingPending[entryId] = el;
+  el.textContent = "💭 Thinking … loading";
+  send({ type: "get_thinking", sessionID: currentSession, entryId });
+}
+function fillThinking(entryId, text) {
+  const el = thinkingPending[entryId];
+  if (!el) return;
+  delete thinkingPending[entryId];
+  el.className = "thinking";
+  el.textContent = "💭 " + text;
+  el.onclick = null;
 }
 function addTool(name, result, isError) {
   const div = document.createElement("div");

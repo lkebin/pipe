@@ -67,9 +67,23 @@ export default function (pi: ExtensionAPI) {
 
 	// toolResult entries are execution detail the chat UI never renders; they
 	// dominate long sessions (file contents / command output). Drop them so the
-	// history payload stays small. user/assistant text+thinking are kept.
+	// history payload stays small. Thinking blocks are replaced with a truncated
+	// stub (chars only); the client fetches full thinking on demand via get_thinking.
 	const clientHistory = (entries: unknown[]): unknown[] =>
-		entries.filter((e: any) => e?.message?.role !== "toolResult" && e?.type !== "toolResult");
+		entries
+			.filter((e: any) => e?.message?.role !== "toolResult" && e?.type !== "toolResult")
+			.map((e: any) => {
+				if (e?.message?.role === "assistant" && Array.isArray(e.message.content)) {
+					const content = e.message.content.map((b: any) => {
+						if (b?.type === "thinking" && typeof b.thinking === "string" && b.thinking.length > 0) {
+							return { type: "thinking", truncated: true, chars: b.thinking.length };
+						}
+						return b;
+					});
+					return { ...e, message: { ...e.message, content } };
+				}
+				return e;
+			});
 
 	const register = () => {
 		send({ type: "register", role: "extension", token, session: meta, history: clientHistory(history), status: "idle" });
@@ -131,6 +145,20 @@ export default function (pi: ExtensionAPI) {
 				entries = clientHistory(entries);
 				log("get_history →", entries.length, "entries");
 				send({ type: "history", sessionID: (meta as any).id, entries });
+				break;
+			}
+			case "get_thinking": {
+				if (!sessionManager || !meta) break;
+				let entries: any[] = [];
+				try { entries = sessionManager.getBranch(); } catch { entries = []; }
+				const entry = entries.find((e) => e?.id === msg.entryId);
+				let thinking = "";
+				const content = entry?.message?.content;
+				if (Array.isArray(content)) {
+					thinking = content.filter((b: any) => b?.type === "thinking").map((b: any) => b.thinking).join("\n");
+				}
+				log("get_thinking", msg.entryId, "→", thinking.length, "chars");
+				send({ type: "thinking", sessionID: (meta as any).id, entryId: msg.entryId, thinking });
 				break;
 			}
 		}

@@ -25,6 +25,8 @@ type Message struct {
 	Entries   json.RawMessage `json:"entries,omitempty"`
 	Event     json.RawMessage `json:"event,omitempty"`
 	Message   string          `json:"message,omitempty"`
+	EntryID   string          `json:"entryId,omitempty"`
+	Thinking  string          `json:"thinking,omitempty"`
 	Status    string          `json:"status,omitempty"`
 	Error     string          `json:"error,omitempty"`
 }
