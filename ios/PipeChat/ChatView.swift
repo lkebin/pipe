@@ -25,8 +25,14 @@ struct ChatView: View {
 					}
 					.padding(12)
 				}
+				.defaultScrollAnchor(.bottom)
 				.onChange(of: client.scrollTrigger) { _, _ in
-					if let last = client.chatItems.last { proxy.scrollTo(last.id, anchor: .bottom) }
+					// Defer so the LazyVStack has realized the newly replaced items.
+					Task { @MainActor in
+						try? await Task.sleep(nanoseconds: 60_000_000)
+						guard let target = client.chatItems.last else { return }
+						proxy.scrollTo(target.id, anchor: .bottom)
+					}
 				}
 			}
 			inputBar
