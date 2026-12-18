@@ -10,13 +10,22 @@ struct ChatView: View {
 			ScrollViewReader { proxy in
 				ScrollView {
 					LazyVStack(alignment: .leading, spacing: 10) {
+						if client.histHasMore {
+							HStack(spacing: 6) {
+								Spacer()
+								ProgressView().controlSize(.small)
+								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
+								Spacer()
+							}
+							.onAppear { client.loadOlder() }
+						}
 						ForEach(client.chatItems) { item in
 							bubble(item).id(item.id)
 						}
 					}
 					.padding(12)
 				}
-				.onChange(of: client.chatItems.count) { _, _ in
+				.onChange(of: client.scrollTrigger) { _, _ in
 					if let last = client.chatItems.last { proxy.scrollTo(last.id, anchor: .bottom) }
 				}
 			}

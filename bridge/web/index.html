@@ -66,6 +66,7 @@
 const $ = (id) => document.getElementById(id);
 let ws = null, currentSession = null, running = false, sessions = [];
 let streamEl = null;
+let histHasMore = false, histBefore = null, histLoading = false, historyMode = "replace";
 const entryEls = {};      // entryId -> {el, entry} for on-demand full re-render
 const entryLoading = {};  // entryId -> bool
 
@@ -86,7 +87,7 @@ function handle(m) {
   switch (m.type) {
     case "hello_ack": setStatus("connected"); send({ type: "list_sessions" }); break;
     case "sessions": sessions = m.sessions || []; renderSessions(); break;
-    case "history": renderHistory(m.entries || []); break;
+    case "history": renderHistory(m.entries || [], m.hasMore, m.before, historyMode); historyMode = "replace"; break;
     case "entry": fillEntry(m.entryId, m.entry); break;
     case "status": running = m.status === "running"; updateInputState(); break;
     case "event": handleEvent(m.event || {}); break;
@@ -110,9 +111,10 @@ function renderSessions() {
 
 function openSession(id) {
   currentSession = id; streamEl = null;
+  histHasMore = false; histBefore = null; histLoading = false; historyMode = "replace";
   $("messages").innerHTML = "";
   send({ type: "open_session", sessionID: id });
-  send({ type: "get_history", sessionID: id });
+  send({ type: "get_history", sessionID: id, limit: 100 });
   renderSessions();
   $("input").disabled = false; $("send").disabled = false;
 }
@@ -132,29 +134,42 @@ function resultText(content) {
   return JSON.stringify(content);
 }
 
-function renderHistory(entries) {
-  $("messages").innerHTML = "";
-  for (const k in entryEls) delete entryEls[k];
-  for (const e of entries) {
-    if (e.type !== "message" || !e.message) continue;
-    renderEntry(e);
+function renderHistory(entries, hasMore, before, mode) {
+  histHasMore = !!hasMore; histBefore = before || null; histLoading = false;
+  const m = $("messages");
+  if (mode === "prepend") {
+    const oldH = m.scrollHeight, oldTop = m.scrollTop;
+    const frag = document.createDocumentFragment();
+    for (const e of entries) { if (e.type === "message" && e.message) renderEntry(e, frag); }
+    m.insertBefore(frag, m.firstChild);
+    m.scrollTop = m.scrollHeight - oldH + oldTop; // keep view stable
+    return;
   }
+  m.innerHTML = "";
+  for (const k in entryEls) delete entryEls[k];
+  for (const e of entries) { if (e.type === "message" && e.message) renderEntry(e); }
   scrollBottom();
 }
-function renderEntry(e) {
+function loadOlder() {
+  if (!histHasMore || histLoading || !currentSession) return;
+  histLoading = true; historyMode = "prepend";
+  send({ type: "get_history", sessionID: currentSession, limit: 100, before: histBefore });
+}
+function renderEntry(e, container) {
+  container = container || $("messages");
   const role = e.message.role;
-  if (role === "user") { addBubble("user", contentText(e.message.content)); return; }
+  if (role === "user") { addBubble("user", contentText(e.message.content), container); return; }
   if (role === "assistant") {
     const div = document.createElement("div"); div.className = "msg assistant";
-    fillAssistant(div, e); $("messages").appendChild(div);
+    fillAssistant(div, e); container.appendChild(div);
     if (e.id) entryEls[e.id] = { el: div, entry: e };
-    scrollBottom(); return;
+    return;
   }
   if (role === "toolResult") {
     const div = document.createElement("div"); div.className = "msg tool" + (e.message.isError ? " error" : "");
-    fillToolResult(div, e); $("messages").appendChild(div);
+    fillToolResult(div, e); container.appendChild(div);
     if (e.id) entryEls[e.id] = { el: div, entry: e };
-    scrollBottom(); return;
+    return;
   }
 }
 function fillAssistant(div, e) {
@@ -203,12 +218,12 @@ function fillEntry(entryId, entry) {
   if (entry.message.role === "assistant") fillAssistant(rec.el, entry);
   else if (entry.message.role === "toolResult") fillToolResult(rec.el, entry);
 }
-function addBubble(kind, text) {
+function addBubble(kind, text, container) {
   const div = document.createElement("div");
   div.className = "msg " + kind;
   div.textContent = text;
-  $("messages").appendChild(div);
-  scrollBottom();
+  (container || $("messages")).appendChild(div);
+  if (!container) scrollBottom();
   return div;
 }
 
@@ -218,7 +233,7 @@ function handleEvent(ev) {
     case "agent_settled":
       running = false; updateInputState(); streamEl = null;
       // Canonicalize live items into history entries (with ids) so on-demand works.
-      if (currentSession) send({ type: "get_history", sessionID: currentSession });
+      if (currentSession) { historyMode = "replace"; send({ type: "get_history", sessionID: currentSession, limit: 100 }); }
       break;
     case "message_end": {
       const msg = ev.message || {};
@@ -270,6 +285,7 @@ $("connect").onclick = connect;
 $("send").onclick = submit;
 $("abort").onclick = () => currentSession && send({ type: "abort", sessionID: currentSession });
 $("input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } });
+$("messages").addEventListener("scroll", () => { if ($("messages").scrollTop < 80) loadOlder(); });
 </script>
 </body>
 </html>

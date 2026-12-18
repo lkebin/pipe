@@ -23,6 +23,11 @@ final class BridgeClient: ObservableObject {
 	@Published var currentSessionID: String?
 	@Published var chatItems: [ChatItem] = []
 	@Published var isRunning = false
+	@Published var histHasMore = false
+	@Published var scrollTrigger = 0
+	private var histBefore: String?
+	private var histLoading = false
+	private var historyMode = "replace"
 
 	private var task: URLSessionWebSocketTask?
 	private let session = URLSession(configuration: .default)
@@ -48,8 +53,17 @@ final class BridgeClient: ObservableObject {
 	func openSession(_ id: String) {
 		currentSessionID = id
 		chatItems = []
+		histHasMore = false; histBefore = nil; histLoading = false; historyMode = "replace"
 		send(["type": "open_session", "sessionID": id])
-		send(["type": "get_history", "sessionID": id])
+		send(["type": "get_history", "sessionID": id, "limit": 100])
+	}
+
+	func loadOlder() {
+		guard let id = currentSessionID, histHasMore, !histLoading else { return }
+		histLoading = true; historyMode = "prepend"
+		var req: [String: Any] = ["type": "get_history", "sessionID": id, "limit": 100]
+		if let b = histBefore { req["before"] = b }
+		send(req)
 	}
 
 	func closeSession() {
@@ -61,6 +75,7 @@ final class BridgeClient: ObservableObject {
 	func sendPrompt(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
 		chatItems.append(ChatItem(id: UUID().uuidString, kind: .user, text: text))
+		scrollTrigger += 1
 		send(["type": "prompt", "sessionID": id, "message": text])
 	}
 
@@ -117,8 +132,13 @@ final class BridgeClient: ObservableObject {
 			state = .failed(obj["error"] as? String ?? "error")
 		case "history":
 			if let entries = obj["entries"] as? [[String: Any]] {
-				chatItems = entries.compactMap { ChatParser.fromEntry($0) }
+				let items = entries.compactMap { ChatParser.fromEntry($0) }
+				if historyMode == "prepend" { chatItems.insert(contentsOf: items, at: 0) }
+				else { chatItems = items; scrollTrigger += 1 }
 			}
+			histHasMore = obj["hasMore"] as? Bool ?? false
+			histBefore = obj["before"] as? String
+			histLoading = false; historyMode = "replace"
 		case "thinking":
 			if let entryId = obj["entryId"] as? String,
 			   let idx = chatItems.firstIndex(where: { $0.entryId == entryId }) {
@@ -157,7 +177,8 @@ final class BridgeClient: ObservableObject {
 		case "agent_settled", "agent_end":
 			isRunning = false
 			if type == "agent_settled", let id = currentSessionID {
-				send(["type": "get_history", "sessionID": id]) // canonicalize live items
+				historyMode = "replace"
+				send(["type": "get_history", "sessionID": id, "limit": 100]) // canonicalize live items
 			}
 		case "message_end":
 			if let msg = event["message"] as? [String: Any],
@@ -168,6 +189,7 @@ final class BridgeClient: ObservableObject {
 				} else if !chatItems.contains(where: { $0.id == item.id }) {
 					chatItems.append(item)
 				}
+				scrollTrigger += 1
 			}
 		case "message_update":
 			if let ame = event["assistantMessageEvent"] as? [String: Any],
@@ -178,12 +200,14 @@ final class BridgeClient: ObservableObject {
 				} else {
 					chatItems.append(ChatItem(id: UUID().uuidString, kind: .assistant, text: delta, streaming: true))
 				}
+				scrollTrigger += 1
 			}
 		case "tool_execution_end":
 			let name = event["toolName"] as? String ?? "tool"
 			let isErr = (event["isError"] as? Bool) ?? false
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .tool,
 									  toolName: name, toolError: isErr, toolTruncated: true))
+			scrollTrigger += 1
 		default:
 			break
 		}

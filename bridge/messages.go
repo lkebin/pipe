@@ -28,6 +28,10 @@ type Message struct {
 	EntryID   string          `json:"entryId,omitempty"`
 	Entry     json.RawMessage `json:"entry,omitempty"`
 	Thinking  string          `json:"thinking,omitempty"`
+	HasMore   bool            `json:"hasMore,omitempty"`
+	Before    string          `json:"before,omitempty"`
+	Total     int             `json:"total,omitempty"`
+	Limit     int             `json:"limit,omitempty"`
 	Status    string          `json:"status,omitempty"`
 	Error     string          `json:"error,omitempty"`
 }

@@ -115,8 +115,18 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	const PAGE = 100;
+	// Tail pagination: latest `limit` entries (or the page before cursor `before`).
+	const buildPage = (branch: any[], limit: number, before?: string) => {
+		let end = branch.length;
+		if (before) { const i = branch.findIndex((e) => e?.id === before); if (i >= 0) end = i; }
+		const start = Math.max(0, end - limit);
+		return { entries: clientHistory(branch.slice(start, end)), hasMore: start > 0, before: branch[start]?.id, total: branch.length };
+	};
+
 	const register = () => {
-		send({ type: "register", role: "extension", token, session: meta, history: clientHistory(history), status: "idle" });
+		const page = buildPage(history, PAGE);
+		send({ type: "register", role: "extension", token, session: meta, history: page.entries, hasMore: page.hasMore, before: page.before, total: page.total, status: "idle" });
 	};
 
 	const connect = () => {
@@ -170,11 +180,12 @@ export default function (pi: ExtensionAPI) {
 				break;
 			case "get_history": {
 				if (!sessionManager || !meta) break;
-				let entries: unknown[] = [];
-				try { entries = sessionManager.getBranch(); } catch { entries = []; }
-				entries = clientHistory(entries);
-				log("get_history →", entries.length, "entries");
-				send({ type: "history", sessionID: (meta as any).id, entries });
+				let branch: any[] = [];
+				try { branch = sessionManager.getBranch(); } catch { branch = []; }
+				const limit = Math.min(Math.max(msg.limit || PAGE, 1), 500);
+				const page = buildPage(branch, limit, msg.before);
+				log("get_history →", page.entries.length, "hasMore", page.hasMore, "total", page.total);
+				send({ type: "history", sessionID: (meta as any).id, entries: page.entries, hasMore: page.hasMore, before: page.before, total: page.total });
 				break;
 			}
 			case "get_entry": {

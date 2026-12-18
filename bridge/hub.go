@@ -14,7 +14,14 @@ type Hub struct {
 	clients    map[*Conn]struct{}          // iOS connections
 	subs       map[*Conn]map[string]bool   // client -> subscribed sessionIDs
 	meta       map[string]SessionMeta      // sessionID -> metadata
-	history    map[string]json.RawMessage  // sessionID -> branch history from register
+	history    map[string]json.RawMessage  // sessionID -> latest history page
+	histPage   map[string]pageInfo         // sessionID -> pagination cursor
+}
+
+type pageInfo struct {
+	HasMore bool
+	Before  string
+	Total   int
 }
 
 func newHub(token string) *Hub {
@@ -25,6 +32,7 @@ func newHub(token string) *Hub {
 		subs:       make(map[*Conn]map[string]bool),
 		meta:       make(map[string]SessionMeta),
 		history:    make(map[string]json.RawMessage),
+		histPage:   make(map[string]pageInfo),
 	}
 }
 
@@ -75,6 +83,7 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		h.meta[c.sessionID] = meta
 		if m.History != nil {
 			h.history[c.sessionID] = m.History
+			h.histPage[c.sessionID] = pageInfo{HasMore: m.HasMore, Before: m.Before, Total: m.Total}
 		}
 		h.broadcastSessions()
 	case "event":
@@ -93,10 +102,11 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		}
 		if payload != nil {
 			h.history[c.sessionID] = payload
+			h.histPage[c.sessionID] = pageInfo{HasMore: m.HasMore, Before: m.Before, Total: m.Total}
 		}
 		for cl := range h.clients {
 			if h.subs[cl][c.sessionID] {
-				cl.sendMsg(&Message{Type: "history", SessionID: c.sessionID, Entries: payload})
+				cl.sendMsg(&Message{Type: "history", SessionID: c.sessionID, Entries: payload, HasMore: m.HasMore, Before: m.Before, Total: m.Total})
 			}
 		}
 	case "thinking":
@@ -136,7 +146,8 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		}
 		h.subs[c][m.SessionID] = true
 		if hist, ok := h.history[m.SessionID]; ok {
-			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, Entries: hist})
+			pg := h.histPage[m.SessionID]
+			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, Entries: hist, HasMore: pg.HasMore, Before: pg.Before, Total: pg.Total})
 		}
 		if meta, ok := h.meta[m.SessionID]; ok {
 			c.sendMsg(&Message{Type: "status", SessionID: m.SessionID, Status: meta.Status})
@@ -145,9 +156,10 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		// Client-driven history request: route to the live extension, which
 		// replies with a fresh "history" snapshot routed back to subscribers.
 		if ext, ok := h.extensions[m.SessionID]; ok {
-			ext.sendMsg(&Message{Type: "get_history", SessionID: m.SessionID})
+			ext.sendMsg(&Message{Type: "get_history", SessionID: m.SessionID, Limit: m.Limit, Before: m.Before})
 		} else if hist, ok := h.history[m.SessionID]; ok {
-			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, Entries: hist})
+			pg := h.histPage[m.SessionID]
+			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, Entries: hist, HasMore: pg.HasMore, Before: pg.Before, Total: pg.Total})
 		}
 	case "get_thinking":
 		if ext, ok := h.extensions[m.SessionID]; ok {
