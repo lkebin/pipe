@@ -3,8 +3,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
+	"time"
 )
+
 
 // Hub aggregates extension registrations and routes messages between
 // pi extensions (live sessions) and iOS clients.
@@ -18,6 +21,7 @@ type Hub struct {
 	pending      map[string]pendingHistory // reqId -> requester for in-flight get_history
 	pendingOrder []string                 // FIFO order of pending reqIds (legacy fallback)
 	seq          uint64                   // monotonic counter for server-assigned reqIds
+	offlineGrace time.Duration            // how long an offline session stays listed
 }
 
 type pendingHistory struct {
@@ -34,6 +38,7 @@ func newHub(token string) *Hub {
 		meta:         make(map[string]SessionMeta),
 		pending:      make(map[string]pendingHistory),
 		pendingOrder: nil,
+		offlineGrace: 8 * time.Second,
 	}
 }
 
@@ -91,11 +96,17 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		if meta.Status == "" {
 			meta.Status = "idle"
 		}
+		meta.LastActive = time.Now().UnixMilli()
 		h.meta[c.sessionID] = meta
 		h.broadcastSessions()
 	case "event":
 		if c.sessionID == "" {
 			return
+		}
+		// Track activity for sorting without broadcasting on every event.
+		if meta, ok := h.meta[c.sessionID]; ok {
+			meta.LastActive = time.Now().UnixMilli()
+			h.meta[c.sessionID] = meta
 		}
 		h.broadcastEvent(c.sessionID, m.Event)
 	case "history":
@@ -144,6 +155,7 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 	case "status":
 		if meta, ok := h.meta[c.sessionID]; ok {
 			meta.Status = m.Status
+			meta.LastActive = time.Now().UnixMilli()
 			h.meta[c.sessionID] = meta
 			h.broadcastSessions()
 		}
@@ -151,6 +163,7 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		if m.Session != nil {
 			if meta, ok := h.meta[c.sessionID]; ok {
 				meta.Name = m.Session.Name
+				meta.LastActive = time.Now().UnixMilli()
 				h.meta[c.sessionID] = meta
 				h.broadcastSessions()
 			}
@@ -161,11 +174,7 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 func (h *Hub) handleClient(c *Conn, m *Message) {
 	switch m.Type {
 	case "list_sessions":
-		list := make([]SessionMeta, 0, len(h.meta))
-		for _, meta := range h.meta {
-			list = append(list, meta)
-		}
-		c.sendMsg(&Message{Type: "sessions", Sessions: list})
+		c.sendMsg(&Message{Type: "sessions", Sessions: h.sortedSessionsLocked()})
 	case "open_session":
 		if h.subs[c] == nil {
 			h.subs[c] = make(map[string]bool)
@@ -220,13 +229,48 @@ func (h *Hub) broadcastEvent(sessionID string, event json.RawMessage) {
 }
 
 func (h *Hub) broadcastSessions() {
+	list := h.sortedSessionsLocked()
+	for c := range h.clients {
+		c.sendMsg(&Message{Type: "sessions", Sessions: list})
+	}
+}
+
+func statusRank(s string) int {
+	switch s {
+	case "running":
+		return 0
+	case "idle":
+		return 1
+	default: // offline
+		return 2
+	}
+}
+
+// sortedSessionsLocked returns sessions in display order: active (running, idle)
+// first, most recently active first, then by name. Caller must hold h.mu.
+func (h *Hub) sortedSessionsLocked() []SessionMeta {
 	list := make([]SessionMeta, 0, len(h.meta))
 	for _, meta := range h.meta {
 		list = append(list, meta)
 	}
-	for c := range h.clients {
-		c.sendMsg(&Message{Type: "sessions", Sessions: list})
-	}
+	sort.Slice(list, func(i, j int) bool {
+		ri, rj := statusRank(list[i].Status), statusRank(list[j].Status)
+		if ri != rj {
+			return ri < rj
+		}
+		if list[i].LastActive != list[j].LastActive {
+			return list[i].LastActive > list[j].LastActive
+		}
+		si, sj := list[i].Name, list[j].Name
+		if si == "" {
+			si = list[i].ID
+		}
+		if sj == "" {
+			sj = list[j].ID
+		}
+		return si < sj
+	})
+	return list
 }
 
 func (h *Hub) disconnect(c *Conn) {
@@ -238,6 +282,16 @@ func (h *Hub) disconnect(c *Conn) {
 			if meta, ok := h.meta[c.sessionID]; ok {
 				meta.Status = "offline"
 				h.meta[c.sessionID] = meta
+				// Prune shortly after disconnect unless the extension reconnects.
+				sid := c.sessionID
+				time.AfterFunc(h.offlineGrace, func() {
+					h.mu.Lock()
+					defer h.mu.Unlock()
+					if m, ok := h.meta[sid]; ok && m.Status == "offline" && h.extensions[sid] == nil {
+						delete(h.meta, sid)
+						h.broadcastSessions()
+					}
+				})
 			}
 			// Fail in-flight history requests for this session so clients
 			// stop waiting (they keep their existing chat on error).

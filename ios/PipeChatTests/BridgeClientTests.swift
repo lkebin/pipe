@@ -179,6 +179,20 @@ final class BridgeClientTests: XCTestCase {
 		}
 	}
 
+	// MARK: - Session list ordering
+
+	func testSessionsSorted() {
+		func s(_ id: String, _ status: String, _ lastActive: Int) -> SessionInfo {
+			SessionInfo(id: id, name: id, cwd: nil, model: nil, status: status, lastActive: lastActive)
+		}
+		let offline = s("off", "offline", 500)
+		let idleOld = s("idle-old", "idle", 100)
+		let idleNew = s("idle-new", "idle", 300)
+		let running = s("run", "running", 50)
+		let sorted = SessionInfo.sorted([offline, idleOld, idleNew, running])
+		XCTAssertEqual(sorted.map(\.id), ["run", "idle-new", "idle-old", "off"])
+	}
+
 	// MARK: - Bridge profiles
 
 	func testAddAndRemoveBridgeProfile() {

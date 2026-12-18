@@ -7,9 +7,27 @@ struct SessionInfo: Identifiable, Decodable, Equatable, Hashable {
 	var cwd: String?
 	var model: String?
 	var status: String?
+	var lastActive: Int?
 	var displayName: String { name ?? cwd ?? id }
 	var title: String { name ?? (cwd.map { ($0 as NSString).lastPathComponent }) ?? id }
 	var subtitle: String? { cwd }
+
+	/// Display order: online (running, idle) first, then most recently active.
+	static func sorted(_ list: [SessionInfo]) -> [SessionInfo] {
+		func rank(_ s: String?) -> Int {
+			switch s {
+			case "running": return 0
+			case "idle": return 1
+			default: return 2
+			}
+		}
+		return list.sorted { a, b in
+			let ra = rank(a.status), rb = rank(b.status)
+			if ra != rb { return ra < rb }
+			if (a.lastActive ?? 0) != (b.lastActive ?? 0) { return (a.lastActive ?? 0) > (b.lastActive ?? 0) }
+			return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+		}
+	}
 }
 
 /// WebSocket client to pipe-bridge. M1: connect + list sessions.
@@ -315,7 +333,8 @@ final class BridgeClient: ObservableObject {
 		case "sessions":
 			if let arr = obj["sessions"] {
 				let d = try? JSONSerialization.data(withJSONObject: arr)
-				sessions = (try? JSONDecoder().decode([SessionInfo].self, from: d ?? Data())) ?? []
+				let decoded = (try? JSONDecoder().decode([SessionInfo].self, from: d ?? Data())) ?? []
+				sessions = SessionInfo.sorted(decoded)
 			}
 		case "error":
 			let msg = obj["error"] as? String ?? "error"

@@ -308,3 +308,73 @@ func TestSlowClientBuffered(t *testing.T) {
 		count++
 	}
 }
+
+func TestSessionsSortedOnlineFirst(t *testing.T) {
+	env := newTestEnv(t)
+	extA := env.dialExtension(t, "a")
+	time.Sleep(5 * time.Millisecond)
+	env.dialExtension(t, "b")
+	client := env.dialClient(t)
+	extA.c.Close(websocket.StatusNormalClosure, "")
+	// wait for "a" to be marked offline
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		client.send(map[string]any{"type": "list_sessions"})
+		m := client.expect("sessions")
+		list, _ := m["sessions"].([]any)
+		if len(list) == 2 && list[0].(map[string]any)["id"] == "b" {
+			if list[1].(map[string]any)["id"] != "a" || list[1].(map[string]any)["status"] != "offline" {
+				t.Fatalf("unexpected order: %v", list)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("online session was not sorted before offline one")
+}
+
+func TestSessionsSortedByLastActive(t *testing.T) {
+	env := newTestEnv(t)
+	env.dialExtension(t, "older")
+	time.Sleep(10 * time.Millisecond)
+	env.dialExtension(t, "newer")
+	client := env.dialClient(t)
+	client.send(map[string]any{"type": "list_sessions"})
+	m := client.expect("sessions")
+	list := m["sessions"].([]any)
+	if list[0].(map[string]any)["id"] != "newer" || list[1].(map[string]any)["id"] != "older" {
+		t.Fatalf("expected newer first, got %v", list)
+	}
+	// Re-registering "older" refreshes its LastActive → moves to the front.
+	time.Sleep(10 * time.Millisecond)
+	env.dialExtension(t, "older")
+	client.send(map[string]any{"type": "list_sessions"})
+	m = client.expect("sessions")
+	list = m["sessions"].([]any)
+	if list[0].(map[string]any)["id"] != "older" {
+		t.Fatalf("expected re-registered session first, got %v", list)
+	}
+}
+
+func TestOfflineSessionPrunedAfterGrace(t *testing.T) {
+	env := newTestEnv(t)
+	env.hub.mu.Lock()
+	env.hub.offlineGrace = 150 * time.Millisecond
+	env.hub.mu.Unlock()
+	ext := env.dialExtension(t, "s1")
+	client := env.dialClient(t)
+	client.send(map[string]any{"type": "list_sessions"})
+	client.expect("sessions")
+	ext.c.Close(websocket.StatusNormalClosure, "")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		client.send(map[string]any{"type": "list_sessions"})
+		m := client.expect("sessions")
+		list, _ := m["sessions"].([]any)
+		if len(list) == 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("offline session was not pruned after grace period")
+}
