@@ -23,7 +23,7 @@ CONFIG       := $(HOME)/.pipe-bridge/config.json
 PIPE_LOG     := $(HOME)/.pipe-bridge/pi-pipe.log
 
 .DEFAULT_GOAL := help
-.PHONY: help build build-bridge build-ios ios-project run-bridge \
+.PHONY: help build build-bridge build-ios ios-project run-bridge icon icon-check \
         install-ext uninstall-ext install-ios launch-ios run-ios test-ios token logs dev clean \
         ios-device ios-release ios-install ios-adhoc test-go test-unit test
 
@@ -40,6 +40,12 @@ build-bridge: ## Build the Go bridge binary
 
 ios-project: ## Regenerate the Xcode project (xcodegen)
 	cd $(IOS_DIR) && xcodegen generate
+
+icon: ## Regenerate AppIcon.appiconset from logo.jpeg
+	python3 tools/gen-icon.py
+
+icon-check: ## Verify committed AppIcon matches logo.jpeg
+	python3 tools/gen-icon.py --check
 
 build-ios: ios-project ## Build Pipe for the simulator
 	cd $(IOS_DIR) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
