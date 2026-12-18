@@ -1,6 +1,6 @@
 import XCTest
 
-final class PipeChatUITests: XCTestCase {
+final class PipeUITests: XCTestCase {
 	private func envToken() -> String {
 		ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
 	}

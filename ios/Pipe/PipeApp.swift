@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct PipeChatApp: App {
+struct PipeApp: App {
 	@StateObject private var client = BridgeClient()
 	var body: some Scene {
 		WindowGroup {

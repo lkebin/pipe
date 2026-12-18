@@ -1,4 +1,4 @@
-name: PipeChat
+name: Pipe
 options:
   bundleIdPrefix: cn.liukebin
   deploymentTarget:
@@ -9,12 +9,12 @@ settings:
     CODE_SIGN_STYLE: Automatic
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
 targets:
-  PipeChat:
+  Pipe:
     type: application
     platform: iOS
-    sources: [PipeChat]
+    sources: [Pipe]
     info:
-      path: PipeChat/Info.plist
+      path: Pipe/Info.plist
       properties:
         UILaunchScreen: {}
         CFBundleDisplayName: Pipe
@@ -27,59 +27,59 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipe
-        CODE_SIGN_ENTITLEMENTS: PipeChat/PipeChat.entitlements
+        CODE_SIGN_ENTITLEMENTS: Pipe/Pipe.entitlements
         MARKETING_VERSION: 0.1.0
         CURRENT_PROJECT_VERSION: 1
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: false
-  PipeChatTests:
+  PipeTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [PipeChatTests]
+    sources: [PipeTests]
     dependencies:
-      - target: PipeChat
+      - target: Pipe
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipe.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.9"
-  PipeChatUITests:
+  PipeUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [PipeChatUITests]
+    sources: [PipeUITests]
     dependencies:
-      - target: PipeChat
+      - target: Pipe
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipe.uitests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.9"
 schemes:
-  PipeChat:
+  Pipe:
     build:
       targets:
-        PipeChat: all
+        Pipe: all
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - PipeChatTests
-        - PipeChatUITests
-  PipeChatTests:
+        - PipeTests
+        - PipeUITests
+  PipeTests:
     build:
       targets:
-        PipeChatTests: all
+        PipeTests: all
     test:
       config: Debug
       targets:
-        - PipeChatTests
-  PipeChatUITests:
+        - PipeTests
+  PipeUITests:
     build:
       targets:
-        PipeChatUITests: all
+        PipeUITests: all
     test:
       config: Debug
       targets:
-        - PipeChatUITests
+        - PipeUITests

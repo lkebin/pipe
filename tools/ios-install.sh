@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 DD=ios/build/device
 CONFIG="${CONFIG:-Release}"
-APP="${APP_PATH:-$DD/Build/Products/${CONFIG}-iphoneos/PipeChat.app}"
+APP="${APP_PATH:-$DD/Build/Products/${CONFIG}-iphoneos/Pipe.app}"
 
 UDID="${DEVICE:-${1:-}}"
 

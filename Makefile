@@ -1,5 +1,5 @@
 # pipe — development Makefile
-# Components: bridge (Go hub), extension (pi-pipe TS), ios (PipeChat SwiftUI).
+# Components: bridge (Go hub), extension (pi-pipe TS), ios (Pipe SwiftUI).
 
 SHELL := /bin/bash
 
@@ -11,7 +11,7 @@ EXT_SRC      := extension/pi-pipe.ts
 EXT_DST      := $(HOME)/.pi/agent/extensions/pi-pipe.ts
 
 IOS_DIR      := ios
-SCHEME       := PipeChat
+SCHEME       := Pipe
 BUNDLE       := cn.liukebin.pipe
 SIMULATOR    := iPhone 18 Pro
 DEST         := platform=iOS Simulator,name=$(SIMULATOR)
@@ -41,7 +41,7 @@ build-bridge: ## Build the Go bridge binary
 ios-project: ## Regenerate the Xcode project (xcodegen)
 	cd $(IOS_DIR) && xcodegen generate
 
-build-ios: ios-project ## Build PipeChat for the simulator
+build-ios: ios-project ## Build Pipe for the simulator
 	cd $(IOS_DIR) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
 		-destination '$(DEST)' -derivedDataPath build/DerivedData build
 
@@ -63,26 +63,26 @@ uninstall-ext: ## Remove the pi-pipe extension symlink
 
 ## —— iOS run ——
 
-install-ios: build-ios ## Build + install PipeChat on the booted simulator
+install-ios: build-ios ## Build + install Pipe on the booted simulator
 	@UDID=$$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1); \
 	if [ -z "$$UDID" ]; then xcrun simctl boot "$(SIMULATOR)"; sleep 3; \
 		UDID=$$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1); fi; \
 	xcrun simctl install "$$UDID" "$(APP)" && echo "installed $(BUNDLE) on $$UDID"
 
-launch-ios: install-ios ## Install + launch PipeChat (auto-connect with token)
+launch-ios: install-ios ## Install + launch Pipe (auto-connect with token)
 	@UDID=$$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1); \
 	TOKEN=$$(python3 -c "import json;print(json.load(open('$(CONFIG)'))['token'])" 2>/dev/null); \
 	SIMCTL_CHILD_PIPE_BRIDGE_TOKEN=$$TOKEN xcrun simctl launch "$$UDID" $(BUNDLE)
 
 run-ios: launch-ios ## Alias of launch-ios
 
-test-ios: ios-project ## Run PipeChat UI tests (auto-starts an idle "uitest-session")
+test-ios: ios-project ## Run Pipe UI tests (auto-starts an idle "uitest-session")
 	@bash tools/run-ui-tests.sh
 
 test-go: ## Run bridge Go tests with race detector
 	cd $(BRIDGE_DIR) && go test -race ./...
 
-test-unit: ios-project ## Run PipeChat unit tests
+test-unit: ios-project ## Run Pipe unit tests
 	cd $(IOS_DIR) && xcodebuild test -project $(SCHEME).xcodeproj -scheme $(SCHEME)Tests \
 		-destination '$(DEST)' -derivedDataPath build/DerivedData
 

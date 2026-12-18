@@ -1,5 +1,5 @@
 import XCTest
-@testable import PipeChat
+@testable import Pipe
 
 @MainActor
 final class BridgeClientTests: XCTestCase {

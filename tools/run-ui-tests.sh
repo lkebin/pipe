@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run PipeChat UI tests. Starts a dedicated idle pi session named
+# Run Pipe UI tests. Starts a dedicated idle pi session named
 # "uitest-session" so the tests always talk to a responsive session
 # (never the user's currently-running session).
 set -uo pipefail
@@ -17,6 +17,6 @@ sleep 7
 
 cd ios
 TEST_RUNNER_PIPE_BRIDGE_TOKEN="$TOKEN" xcodebuild test \
-	-project PipeChat.xcodeproj -scheme PipeChatUITests \
+	-project Pipe.xcodeproj -scheme PipeUITests \
 	-destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
 	-derivedDataPath build/DerivedData "$@"
