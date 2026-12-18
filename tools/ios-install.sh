@@ -25,6 +25,10 @@ for x in d["result"]["devices"]:
         continue
     dp = x.get("deviceProperties", {})
     cp = x.get("connectionProperties", {})
+    # Skip stale/unreachable device records (e.g. an old phone no longer paired
+    # here): devicectl marks those tunnelState "unavailable".
+    if cp.get("tunnelState") == "unavailable":
+        continue
     print(f"{hp.get('udid','')}\t{dp.get('name','?')}\t{cp.get('tunnelState','?')}")
 PY
     if [ ! -s "$TMP.list" ]; then
