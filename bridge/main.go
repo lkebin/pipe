@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -109,6 +110,23 @@ func main() {
 	}
 
 	log.Printf("pipe-bridge listening on %s (web UI at http://%s/, token in ~/.pipe-bridge/config.json)", *listen, *listen)
+	// Print reachable IPv4 addresses (LAN / VPN) so it's obvious what to enter
+	// in the app when Bonjour doesn't work (e.g. over a VPN).
+	if _, portStr, err := net.SplitHostPort(*listen); err == nil {
+		if addrs, err := net.InterfaceAddrs(); err == nil {
+			var ips []string
+			for _, a := range addrs {
+				if ipn, ok := a.(*net.IPNet); ok && !ipn.IP.IsLoopback() {
+					if v4 := ipn.IP.To4(); v4 != nil {
+						ips = append(ips, v4.String())
+					}
+				}
+			}
+			if len(ips) > 0 {
+				log.Printf("reachable at (IPv4): %s — connect with host=<one of these> port=%s", strings.Join(ips, ", "), portStr)
+			}
+		}
+	}
 	if err := http.ListenAndServe(*listen, nil); err != nil {
 		log.Fatal(err)
 	}
