@@ -174,7 +174,12 @@ export default function (pi: ExtensionAPI) {
 			} catch {
 				return;
 			}
-			handleDownstream(msg);
+			try {
+				handleDownstream(msg);
+			} catch (e) {
+				// Never let a downstream handling error crash the pi process.
+				log("downstream handler failed:", String(e));
+			}
 		};
 		sock.onclose = () => {
 			if (ws !== sock) return;
@@ -212,11 +217,24 @@ export default function (pi: ExtensionAPI) {
 				}
 				break;
 			case "steer":
-				if (typeof msg.message === "string") void pi.sendUserMessage(msg.message, { deliverAs: "steer" });
+				if (typeof msg.message === "string") {
+					try {
+						void pi.sendUserMessage(msg.message, { deliverAs: "steer" });
+					} catch (e) {
+						log("steer failed:", String(e));
+					}
+				}
 				break;
-			case "abort":
-				pi.abort();
+			case "abort": {
+				// abort() lives on the event context, not on ExtensionAPI.
+				try {
+					if (ctxRef && typeof ctxRef.abort === "function") ctxRef.abort();
+					else log("abort: ctx not ready");
+				} catch (e) {
+					log("abort failed:", String(e));
+				}
 				break;
+			}
 			case "get_history": {
 				if (!sessionManager || !meta) break;
 				let branch: any[] = [];
