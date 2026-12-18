@@ -1,55 +1,55 @@
-name: MuxChat
+name: PipeChat
 options:
   bundleIdPrefix: cn.liukebin
   deploymentTarget:
     iOS: "17.0"
 targets:
-  MuxChat:
+  PipeChat:
     type: application
     platform: iOS
-    sources: [MuxChat]
+    sources: [PipeChat]
     info:
-      path: MuxChat/Info.plist
+      path: PipeChat/Info.plist
       properties:
         UILaunchScreen: {}
-        NSLocalNetworkUsageDescription: Mux connects to the mux-bridge on your local network.
+        NSLocalNetworkUsageDescription: Pipe connects to the pipe-bridge on your local network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.muxchat
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipechat
         MARKETING_VERSION: 0.1.0
         CURRENT_PROJECT_VERSION: 1
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: false
-  MuxChatUITests:
+  PipeChatUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [MuxChatUITests]
+    sources: [PipeChatUITests]
     dependencies:
-      - target: MuxChat
+      - target: PipeChat
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.muxchat.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipechat.uitests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.9"
 schemes:
-  MuxChat:
+  PipeChat:
     build:
       targets:
-        MuxChat: all
+        PipeChat: all
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - MuxChatUITests
-  MuxChatUITests:
+        - PipeChatUITests
+  PipeChatUITests:
     build:
       targets:
-        MuxChatUITests: all
+        PipeChatUITests: all
     test:
       config: Debug
       targets:
-        - MuxChatUITests
+        - PipeChatUITests

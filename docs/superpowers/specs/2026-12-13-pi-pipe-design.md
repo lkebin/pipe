@@ -1,7 +1,7 @@
-# pi-mux 设计 Spec
+# pi-pipe 设计 Spec
 
 > 从 iOS 接入 macOS 上**正在运行的 pi agent session**，进入 session 继续对话。
-> 架构：pi 扩展（pi-mux）在 live pi 进程内，向 Go bridge 注册并投递 session 事件、
+> 架构：pi 扩展（pi-pipe）在 live pi 进程内，向 Go bridge 注册并投递 session 事件、
 > 订阅远端控制；iOS 经 LAN/SSH 连 bridge，聊天式 UI 续聊。借鉴 cindy 的枢纽+客户端模型与聊天 UX。
 
 日期：2026-12-13
@@ -32,24 +32,24 @@
 ## 2. 架构与拓扑
 
 ```
-pi TUI 进程①（pi-mux 扩展, TS）──┐
-pi TUI 进程②（pi-mux 扩展, TS）──┼──WS──► mux-bridge（Go, 本地枢纽）◄──WS── iOS App（SwiftUI）
-pi TUI 进程N（pi-mux 扩展, TS）──┘
+pi TUI 进程①（pi-pipe 扩展, TS）──┐
+pi TUI 进程②（pi-pipe 扩展, TS）──┼──WS──► pipe-bridge（Go, 本地枢纽）◄──WS── iOS App（SwiftUI）
+pi TUI 进程N（pi-pipe 扩展, TS）──┘
 ```
 
 三组件：
-- **pi-mux**：pi 扩展（TypeScript），每个 live pi 进程一个实例
-- **mux-bridge**：Go WS 枢纽，聚合多 session，单一对 iOS 端点
-- **Mux iOS**：SwiftUI 聊天客户端
+- **pi-pipe**：pi 扩展（TypeScript），每个 live pi 进程一个实例
+- **pipe-bridge**：Go WS 枢纽，聚合多 session，单一对 iOS 端点
+- **Pipe iOS**：SwiftUI 聊天客户端
 
 数据流：
 - 上行：扩展 `pi.on` 事件 → bridge → 订阅该 session 的 iOS
 - 下行：iOS prompt/steer/abort → bridge → 对应扩展 → `ctx.sendUserMessage` 注入 live session
 
-## 3. pi-mux 扩展（TypeScript）
+## 3. pi-pipe 扩展（TypeScript）
 
 ### 配置
-- 经 pi 设置或环境变量：`MUX_BRIDGE_URL`（默认 `ws://127.0.0.1:7777`）、`MUX_BRIDGE_TOKEN`
+- 经 pi 设置或环境变量：`PIPE_BRIDGE_URL`（默认 `ws://127.0.0.1:7777`）、`PIPE_BRIDGE_TOKEN`
 - 未配置 token 时不启用（避免误连）
 
 ### 生命周期
@@ -65,7 +65,7 @@ pi TUI 进程N（pi-mux 扩展, TS）──┘
 ### 历史
 注册时附 `ctx.sessionManager.getBranch()`（当前分支 entries）；iOS 打开时 bridge 转交
 
-## 4. mux-bridge（Go）
+## 4. pipe-bridge（Go）
 
 ### 职责
 - WS 枢纽，两类连接：扩展连接、iOS 连接（同一端口，按首条消息 `role` 区分）
@@ -126,7 +126,7 @@ bridge→iOS：
 事件 payload 复用 pi message-types / json 事件结构（透传，bridge 不解析语义）。
 
 ## 7. 连接 / 配对 / 安全
-- bridge 首启生成随机 token，存 `~/.mux-bridge/config.json`
+- bridge 首启生成随机 token，存 `~/.pipe-bridge/config.json`
 - 扩展经 pi 设置/env 配 URL+token；iOS 扫码/手动配对，token 存 Keychain
 - 本期 token 鉴权 + 本地监听；LAN 模式同网段可信；SSH 隧道加密
 - 扩展以 pi 进程权限运行（仅加载可信扩展）
@@ -137,8 +137,8 @@ bridge→iOS：
 - session 实体始终在 pi 进程；bridge 重启后扩展重注册恢复
 
 ## 9. 里程碑
-- **M1（walking skeleton）**：Go bridge 骨架（hub+注册表+路由）+ pi-mux 注册/事件上行 +
-  iOS 连 bridge 列出 session。验收：tmux 跑 pi（装 pi-mux）→ bridge 收到注册 → iOS 显示该 session
+- **M1（walking skeleton）**：Go bridge 骨架（hub+注册表+路由）+ pi-pipe 注册/事件上行 +
+  iOS 连 bridge 列出 session。验收：tmux 跑 pi（装 pi-pipe）→ bridge 收到注册 → iOS 显示该 session
 - **M2**：iOS 聊天 UI + prompt 下行续聊 + 流式渲染 + 历史补发。验收：iOS 发 prompt → live pi 继续 → iOS 看到流式响应
 - **M3**：SSH 隧道/LAN 发现 + 配对 + 多 session 切换 + 重连打磨
 
@@ -150,9 +150,9 @@ bridge→iOS：
 
 ## 11. 仓库结构（建议）
 ```
-mux/
-  bridge/        Go module（mux-bridge）
-  extension/     pi-mux（TS，pi 扩展）
+pipe/
+  bridge/        Go module（pipe-bridge）
+  extension/     pi-pipe（TS，pi 扩展）
   ios/           SwiftUI 聊天客户端（全新 app，与旧 tmux 代码解耦；旧代码归档保留）
   docs/superpowers/specs/
 ```

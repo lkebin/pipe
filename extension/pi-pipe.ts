@@ -1,10 +1,10 @@
 /**
- * pi-mux — bridges a live pi session to mux-bridge.
+ * pi-pipe — bridges a live pi session to pipe-bridge.
  *
  * Runs inside the pi process. Registers the session with the bridge, streams
  * pi events upstream, and applies remote prompts/steer/abort from iOS downstream.
  *
- * Config (env): MUX_BRIDGE_URL (default ws://127.0.0.1:7777/ws), MUX_BRIDGE_TOKEN.
+ * Config (env): PIPE_BRIDGE_URL (default ws://127.0.0.1:7777/ws), PIPE_BRIDGE_TOKEN.
  * Without a token the extension is inert.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -12,18 +12,18 @@ import { readFileSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const LOG = join(homedir(), ".mux-bridge", "pi-mux.log");
+const LOG = join(homedir(), ".pipe-bridge", "pi-pipe.log");
 function log(...args: unknown[]) {
 	try {
 		appendFileSync(LOG, `${new Date().toISOString()} ${args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")}\n`);
 	} catch { /* ignore */ }
 }
 
-// Read shared bridge config (~/.mux-bridge/config.json) so any pi session
+// Read shared bridge config (~/.pipe-bridge/config.json) so any pi session
 // connects without needing env vars. Env vars override the file.
 function readBridgeConfig(): { token?: string; url?: string } {
 	try {
-		const raw = readFileSync(join(homedir(), ".mux-bridge", "config.json"), "utf8");
+		const raw = readFileSync(join(homedir(), ".pipe-bridge", "config.json"), "utf8");
 		const cfg = JSON.parse(raw);
 		return { token: cfg.token, url: cfg.url };
 	} catch {
@@ -47,8 +47,8 @@ const FORWARDED_EVENTS = [
 
 export default function (pi: ExtensionAPI) {
 	const fileCfg = readBridgeConfig();
-	const url = process.env.MUX_BRIDGE_URL ?? fileCfg.url ?? "ws://127.0.0.1:7777/ws";
-	const token = process.env.MUX_BRIDGE_TOKEN ?? fileCfg.token;
+	const url = process.env.PIPE_BRIDGE_URL ?? fileCfg.url ?? "ws://127.0.0.1:7777/ws";
+	const token = process.env.PIPE_BRIDGE_TOKEN ?? fileCfg.token;
 	log("factory loaded; token:", token ? "yes" : "NO", "url:", url);
 	if (!token) return; // not configured → inert
 

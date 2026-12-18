@@ -1,4 +1,4 @@
-module mux-bridge
+module pipe-bridge
 
 go 1.27
 

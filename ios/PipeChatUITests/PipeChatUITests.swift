@@ -1,9 +1,9 @@
 import XCTest
 
-final class MuxChatUITests: XCTestCase {
+final class PipeChatUITests: XCTestCase {
 	func testContinueConversation() throws {
 		let app = XCUIApplication()
-		app.launchEnvironment["MUX_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["MUX_BRIDGE_TOKEN"] ?? ""
+		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
 		app.launch()
 
 		// Session list appears (auto-connect via env).

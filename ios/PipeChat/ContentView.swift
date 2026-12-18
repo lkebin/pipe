@@ -16,7 +16,7 @@ struct ContentView: View {
 
 	private var connectForm: some View {
 		Form {
-			Section("mux-bridge") {
+			Section("pipe-bridge") {
 				TextField("Host", text: $client.host)
 					.textInputAutocapitalization(.never).autocorrectionDisabled()
 				TextField("Port", text: $client.port).keyboardType(.numberPad)
@@ -33,14 +33,14 @@ struct ContentView: View {
 				}
 			}
 		}
-		.navigationTitle("Mux")
+		.navigationTitle("Pipe")
 	}
 
 	private var sessionList: some View {
 		List {
 			if client.sessions.isEmpty {
 				ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right",
-									   description: Text("Run pi with the pi-mux extension to register a session."))
+									   description: Text("Run pi with the pi-pipe extension to register a session."))
 			}
 			ForEach(client.sessions) { s in
 				NavigationLink(value: s.id) {

@@ -24,7 +24,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Mux connects to the mux-bridge on your local network.</string>
+	<string>Pipe connects to the pipe-bridge on your local network.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>

@@ -23,7 +23,7 @@ type config struct {
 
 func loadOrCreateConfig() config {
 	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".mux-bridge")
+	dir := filepath.Join(home, ".pipe-bridge")
 	path := filepath.Join(dir, "config.json")
 	if data, err := os.ReadFile(path); err == nil {
 		var c config
@@ -71,7 +71,7 @@ func main() {
 		w.Write(data)
 	})
 
-	log.Printf("mux-bridge listening on %s (web UI at http://%s/, token in ~/.mux-bridge/config.json)", *listen, *listen)
+	log.Printf("pipe-bridge listening on %s (web UI at http://%s/, token in ~/.pipe-bridge/config.json)", *listen, *listen)
 	if err := http.ListenAndServe(*listen, nil); err != nil {
 		log.Fatal(err)
 	}

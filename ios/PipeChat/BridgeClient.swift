@@ -10,7 +10,7 @@ struct SessionInfo: Identifiable, Decodable, Equatable {
 	var displayName: String { name ?? cwd ?? id }
 }
 
-/// WebSocket client to mux-bridge. M1: connect + list sessions.
+/// WebSocket client to pipe-bridge. M1: connect + list sessions.
 @MainActor
 final class BridgeClient: ObservableObject {
 	enum State: Equatable { case disconnected, connecting, connected, failed(String) }
