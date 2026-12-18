@@ -31,18 +31,16 @@ function readBridgeConfig(): { token?: string; url?: string } {
 	}
 }
 
+// Only event types that clients actually consume are forwarded. Events like
+// turn_end / agent_end / message_start carry the whole conversation context
+// (BoundaryState.context, messages[]) and must never be sent over the wire.
 const FORWARDED_EVENTS = [
-	"message_start",
 	"message_update",
 	"message_end",
-	"tool_execution_start",
-	"tool_execution_update",
 	"tool_execution_end",
 	"agent_start",
 	"agent_end",
 	"agent_settled",
-	"turn_start",
-	"turn_end",
 	"session_compact",
 	"session_compact_failed",
 ] as const;
@@ -101,24 +99,35 @@ export default function (pi: ExtensionAPI) {
 	const sanitizeEvent = (event: any): any => {
 		if (!event || typeof event !== "object") return event;
 		switch (event.type) {
-			case "message_end":
-				return event.message ? { ...event, message: { ...event.message, content: sanitizeContent(event.message.content) } } : event;
+			case "message_end": {
+				const m = event.message;
+				if (!m) return null;
+				if (m.role === "toolResult") {
+					// Tool results can include images / huge output; only the stub is needed.
+					return { type: "message_end", message: { role: "toolResult", toolCallId: m.toolCallId, toolName: m.toolName, isError: m.isError, truncated: true } };
+				}
+				return { type: "message_end", message: { ...m, content: sanitizeContent(m.content) } };
+			}
 			case "message_update": {
 				const ame = event.assistantMessageEvent;
-				if (ame && ame.type !== "text_delta") return null; // drop thinking/tool deltas
-				return event;
+				if (!ame || ame.type !== "text_delta") return null; // drop thinking/tool deltas
+				return { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ame.delta } };
 			}
-			case "tool_execution_update":
-				return null; // drop streaming tool output
 			case "tool_execution_end": {
 				return { type: event.type, toolName: event.toolName, toolCallId: event.toolCallId, isError: event.isError, truncated: true };
 			}
+			case "agent_start":
+				return { type: "agent_start" };
+			case "agent_end":
+				return { type: "agent_end" };
+			case "agent_settled":
+				return { type: "agent_settled", aborted: !!event.aborted };
 			case "session_compact":
 				return { type: event.type, reason: event.reason };
 			case "session_compact_failed":
 				return { type: event.type, reason: event.reason, errorMessage: event.errorMessage, aborted: event.aborted };
 			default:
-				return event;
+				return null;
 		}
 	};
 

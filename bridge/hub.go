@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -106,17 +108,11 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		if meta.Status == "" {
 			meta.Status = "idle"
 		}
-		meta.LastActive = time.Now().UnixMilli()
 		h.meta[c.sessionID] = meta
 		h.broadcastSessions()
 	case "event":
 		if c.sessionID == "" {
 			return
-		}
-		// Track activity for sorting without broadcasting on every event.
-		if meta, ok := h.meta[c.sessionID]; ok {
-			meta.LastActive = time.Now().UnixMilli()
-			h.meta[c.sessionID] = meta
 		}
 		h.broadcastEvent(c.sessionID, m.Event)
 	case "history":
@@ -165,7 +161,6 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 	case "status":
 		if meta, ok := h.meta[c.sessionID]; ok {
 			meta.Status = m.Status
-			meta.LastActive = time.Now().UnixMilli()
 			h.meta[c.sessionID] = meta
 			h.broadcastSessions()
 		}
@@ -173,7 +168,6 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		if m.Session != nil {
 			if meta, ok := h.meta[c.sessionID]; ok {
 				meta.Name = m.Session.Name
-				meta.LastActive = time.Now().UnixMilli()
 				h.meta[c.sessionID] = meta
 				h.broadcastSessions()
 			}
@@ -245,42 +239,32 @@ func (h *Hub) broadcastSessions() {
 	}
 }
 
-func statusRank(s string) int {
-	switch s {
-	case "running":
-		return 0
-	case "idle":
-		return 1
-	default: // offline
-		return 2
-	}
-}
-
-// sortedSessionsLocked returns sessions in display order: active (running, idle)
-// first, most recently active first, then by name. Caller must hold h.mu.
+// sortedSessionsLocked returns sessions in a stable display order (by name /
+// display title, case-insensitive). Status or activity changes must NOT
+// reorder the list — clients would see rows jumping around constantly.
 func (h *Hub) sortedSessionsLocked() []SessionMeta {
 	list := make([]SessionMeta, 0, len(h.meta))
 	for _, meta := range h.meta {
 		list = append(list, meta)
 	}
 	sort.Slice(list, func(i, j int) bool {
-		ri, rj := statusRank(list[i].Status), statusRank(list[j].Status)
-		if ri != rj {
-			return ri < rj
+		ki, kj := sessionSortKey(list[i]), sessionSortKey(list[j])
+		if ki != kj {
+			return ki < kj
 		}
-		if list[i].LastActive != list[j].LastActive {
-			return list[i].LastActive > list[j].LastActive
-		}
-		si, sj := list[i].Name, list[j].Name
-		if si == "" {
-			si = list[i].ID
-		}
-		if sj == "" {
-			sj = list[j].ID
-		}
-		return si < sj
+		return list[i].ID < list[j].ID
 	})
 	return list
+}
+
+func sessionSortKey(m SessionMeta) string {
+	if m.Name != "" {
+		return strings.ToLower(m.Name)
+	}
+	if m.Cwd != "" {
+		return strings.ToLower(filepath.Base(m.Cwd))
+	}
+	return strings.ToLower(m.ID)
 }
 
 func (h *Hub) disconnect(c *Conn) {

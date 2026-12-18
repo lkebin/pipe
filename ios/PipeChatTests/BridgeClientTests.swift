@@ -198,16 +198,18 @@ final class BridgeClientTests: XCTestCase {
 
 	// MARK: - Session list ordering
 
-	func testSessionsSorted() {
-		func s(_ id: String, _ status: String, _ lastActive: Int) -> SessionInfo {
-			SessionInfo(id: id, name: id, cwd: nil, model: nil, status: status, lastActive: lastActive)
+	func testSessionsSortedByNameAndStable() {
+		func s(_ id: String, _ status: String) -> SessionInfo {
+			SessionInfo(id: id, name: id, cwd: nil, model: nil, status: status)
 		}
-		let offline = s("off", "offline", 500)
-		let idleOld = s("idle-old", "idle", 100)
-		let idleNew = s("idle-new", "idle", 300)
-		let running = s("run", "running", 50)
-		let sorted = SessionInfo.sorted([offline, idleOld, idleNew, running])
-		XCTAssertEqual(sorted.map(\.id), ["run", "idle-new", "idle-old", "off"])
+		let b = s("beta", "offline")
+		let c = s("Charlie", "idle")
+		let a = s("alpha", "running")
+		let sorted = SessionInfo.sorted([b, c, a])
+		XCTAssertEqual(sorted.map(\.id), ["alpha", "beta", "Charlie"])
+		// Status changes must not reorder the list.
+		let aIdle = s("alpha", "idle")
+		XCTAssertEqual(SessionInfo.sorted([b, c, aIdle]).map(\.id), ["alpha", "beta", "Charlie"])
 	}
 
 	// MARK: - Bridge profiles

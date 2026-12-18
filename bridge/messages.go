@@ -12,7 +12,6 @@ type SessionMeta struct {
 	Model       string `json:"model,omitempty"`
 	SessionFile string `json:"sessionFile,omitempty"`
 	Status      string `json:"status,omitempty"` // idle | running | offline
-	LastActive  int64  `json:"lastActive,omitempty"` // unix millis of last register/event
 }
 
 type Message struct {

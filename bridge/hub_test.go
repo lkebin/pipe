@@ -309,50 +309,38 @@ func TestSlowClientBuffered(t *testing.T) {
 	}
 }
 
-func TestSessionsSortedOnlineFirst(t *testing.T) {
+func TestSessionsSortedByNameStable(t *testing.T) {
 	env := newTestEnv(t)
-	extA := env.dialExtension(t, "a")
+	register := func(id, cwd string) *testClient {
+		return env.dial(t, map[string]any{
+			"type": "register", "role": "extension", "token": "tok",
+			"session": map[string]any{"id": id, "cwd": cwd}, "status": "idle",
+		})
+	}
+	extB := register("b", "/tmp/zeta")
 	time.Sleep(5 * time.Millisecond)
-	env.dialExtension(t, "b")
+	register("a", "/tmp/alpha")
 	client := env.dialClient(t)
-	extA.c.Close(websocket.StatusNormalClosure, "")
-	// wait for "a" to be marked offline
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	ids := func() []string {
 		client.send(map[string]any{"type": "list_sessions"})
 		m := client.expect("sessions")
 		list, _ := m["sessions"].([]any)
-		if len(list) == 2 && list[0].(map[string]any)["id"] == "b" {
-			if list[1].(map[string]any)["id"] != "a" || list[1].(map[string]any)["status"] != "offline" {
-				t.Fatalf("unexpected order: %v", list)
-			}
-			return
+		out := make([]string, 0, len(list))
+		for _, s := range list {
+			out = append(out, s.(map[string]any)["id"].(string))
 		}
-		time.Sleep(20 * time.Millisecond)
+		return out
 	}
-	t.Fatal("online session was not sorted before offline one")
-}
-
-func TestSessionsSortedByLastActive(t *testing.T) {
-	env := newTestEnv(t)
-	env.dialExtension(t, "older")
-	time.Sleep(10 * time.Millisecond)
-	env.dialExtension(t, "newer")
-	client := env.dialClient(t)
-	client.send(map[string]any{"type": "list_sessions"})
-	m := client.expect("sessions")
-	list := m["sessions"].([]any)
-	if list[0].(map[string]any)["id"] != "newer" || list[1].(map[string]any)["id"] != "older" {
-		t.Fatalf("expected newer first, got %v", list)
+	got := ids()
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("expected alphabetical [a b], got %v", got)
 	}
-	// Re-registering "older" refreshes its LastActive → moves to the front.
-	time.Sleep(10 * time.Millisecond)
-	env.dialExtension(t, "older")
-	client.send(map[string]any{"type": "list_sessions"})
-	m = client.expect("sessions")
-	list = m["sessions"].([]any)
-	if list[0].(map[string]any)["id"] != "older" {
-		t.Fatalf("expected re-registered session first, got %v", list)
+	// Status changes must NOT reorder the list.
+	extB.send(map[string]any{"type": "status", "sessionID": "b", "status": "running"})
+	time.Sleep(50 * time.Millisecond)
+	got = ids()
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("status change must not reorder, got %v", got)
 	}
 }
 

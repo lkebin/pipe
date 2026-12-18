@@ -7,25 +7,17 @@ struct SessionInfo: Identifiable, Decodable, Equatable, Hashable {
 	var cwd: String?
 	var model: String?
 	var status: String?
-	var lastActive: Int?
 	var displayName: String { name ?? cwd ?? id }
 	var title: String { name ?? (cwd.map { ($0 as NSString).lastPathComponent }) ?? id }
 	var subtitle: String? { cwd }
 
-	/// Display order: online (running, idle) first, then most recently active.
+	/// Stable display order: by title (case-insensitive), then id. Status changes
+	/// must not reorder the list (rows would jump around).
 	static func sorted(_ list: [SessionInfo]) -> [SessionInfo] {
-		func rank(_ s: String?) -> Int {
-			switch s {
-			case "running": return 0
-			case "idle": return 1
-			default: return 2
-			}
-		}
-		return list.sorted { a, b in
-			let ra = rank(a.status), rb = rank(b.status)
-			if ra != rb { return ra < rb }
-			if (a.lastActive ?? 0) != (b.lastActive ?? 0) { return (a.lastActive ?? 0) > (b.lastActive ?? 0) }
-			return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+		list.sorted { a, b in
+			let ka = a.title.lowercased(), kb = b.title.lowercased()
+			if ka != kb { return ka < kb }
+			return a.id < b.id
 		}
 	}
 }

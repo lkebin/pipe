@@ -63,6 +63,7 @@ func (c *Conn) writePump() {
 		err := c.ws.Write(ctxW, websocket.MessageText, data)
 		cancel()
 		if err != nil {
+			log.Printf("writePump error (%s session=%s): %v", c.role, c.sessionID, err)
 			break
 		}
 	}
@@ -77,6 +78,7 @@ func (c *Conn) readPump() {
 	for {
 		_, data, err := c.ws.Read(ctx)
 		if err != nil {
+			log.Printf("readPump ended (%s session=%s): %v", c.role, c.sessionID, err)
 			break
 		}
 		var msg Message
