@@ -85,7 +85,7 @@ test-ios: ios-project ## Run PipeChat UI tests
 
 ios-device: ios-project ## Build for a generic physical iOS device (Debug)
 	cd $(IOS_DIR) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
-		-destination 'generic/platform=iOS' -derivedDataPath build/device build
+		-destination 'generic/platform=iOS' -allowProvisioningUpdates -derivedDataPath build/device build
 
 ios-release: ios-project ## Release build for physical device (-allowProvisioningUpdates)
 	@mkdir -p $(DEVICE_DD)
