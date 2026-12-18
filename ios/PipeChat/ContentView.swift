@@ -105,6 +105,14 @@ struct ContentView: View {
 		.onDisappear { discovery.stop() }
 	}
 
+	private func statusColor(_ status: String?) -> Color {
+		switch status {
+		case "running": return .green
+		case "idle": return .yellow
+		default: return .gray
+		}
+	}
+
 	private var sessionList: some View {
 		List {
 			if client.sessions.isEmpty {
@@ -117,9 +125,10 @@ struct ContentView: View {
 						HStack {
 							Text(s.title).font(.headline).lineLimit(1)
 							Spacer()
-							Text(s.status ?? "")
-								.font(.caption)
-								.foregroundStyle(s.status == "running" ? .green : .secondary)
+							Circle()
+								.fill(statusColor(s.status))
+								.frame(width: 10, height: 10)
+								.accessibilityLabel(s.status ?? "offline")
 						}
 						if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
 					}
