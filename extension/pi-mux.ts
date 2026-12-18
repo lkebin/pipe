@@ -65,8 +65,14 @@ export default function (pi: ExtensionAPI) {
 		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
 	};
 
+	// toolResult entries are execution detail the chat UI never renders; they
+	// dominate long sessions (file contents / command output). Drop them so the
+	// history payload stays small. user/assistant text+thinking are kept.
+	const clientHistory = (entries: unknown[]): unknown[] =>
+		entries.filter((e: any) => e?.message?.role !== "toolResult" && e?.type !== "toolResult");
+
 	const register = () => {
-		send({ type: "register", role: "extension", token, session: meta, history, status: "idle" });
+		send({ type: "register", role: "extension", token, session: meta, history: clientHistory(history), status: "idle" });
 	};
 
 	const connect = () => {
@@ -122,6 +128,7 @@ export default function (pi: ExtensionAPI) {
 				if (!sessionManager || !meta) break;
 				let entries: unknown[] = [];
 				try { entries = sessionManager.getBranch(); } catch { entries = []; }
+				entries = clientHistory(entries);
 				log("get_history →", entries.length, "entries");
 				send({ type: "history", sessionID: (meta as any).id, entries });
 				break;
