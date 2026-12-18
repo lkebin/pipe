@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/coder/websocket"
+	"github.com/grandcat/zeroconf"
 )
 
 //go:embed web/index.html
@@ -70,6 +73,21 @@ func main() {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(data)
 	})
+
+	// Advertise on the LAN via Bonjour when listening on a reachable address.
+	if host, portStr, err := net.SplitHostPort(*listen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		port, _ := strconv.Atoi(portStr)
+		hostname, _ := os.Hostname()
+		if hostname == "" {
+			hostname = "pipe-bridge"
+		}
+		if server, err := zeroconf.Register("pipe-bridge on "+hostname, "_pipe-bridge._tcp", "local.", port, []string{"proto=1"}, nil); err == nil {
+			defer server.Shutdown()
+			log.Printf("Bonjour: advertising _pipe-bridge._tcp on port %d", port)
+		} else {
+			log.Printf("Bonjour advertise failed: %v", err)
+		}
+	}
 
 	log.Printf("pipe-bridge listening on %s (web UI at http://%s/, token in ~/.pipe-bridge/config.json)", *listen, *listen)
 	if err := http.ListenAndServe(*listen, nil); err != nil {

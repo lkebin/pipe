@@ -26,4 +26,22 @@ final class PipeChatUITests: XCTestCase {
 		a.name = "chat-response"; a.lifetime = .keepAlways
 		add(a)
 	}
+
+	func testDisconnectShowsDiscovery() throws {
+		let app = XCUIApplication()
+		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
+		app.launch()
+
+		let disconnect = app.buttons["Disconnect"]
+		XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
+		disconnect.tap()
+
+		// Bonjour discovery section should list the advertised bridge.
+		let discovered = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'pipe-bridge on'")).firstMatch
+		XCTAssertTrue(discovered.waitForExistence(timeout: 15), "discovered bridge should appear")
+
+		let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+		a.name = "discovery"; a.lifetime = .keepAlways
+		add(a)
+	}
 }

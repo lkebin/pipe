@@ -18,6 +18,8 @@ targets:
       properties:
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Pipe connects to the pipe-bridge on your local network.
+        NSBonjourServices:
+          - _pipe-bridge._tcp
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:

@@ -23,6 +23,10 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_pipe-bridge._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pipe connects to the pipe-bridge on your local network.</string>
 	<key>UILaunchScreen</key>

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
 	@EnvironmentObject private var client: BridgeClient
+	@StateObject private var discovery = BridgeDiscovery()
 	@Environment(\.scenePhase) private var scenePhase
 
 	var body: some View {
@@ -20,6 +21,27 @@ struct ContentView: View {
 
 	private var connectForm: some View {
 		Form {
+			if !discovery.services.isEmpty {
+				Section("Discovered on LAN") {
+					ForEach(discovery.services) { s in
+						Button {
+							client.host = s.host
+							client.port = s.port
+						} label: {
+							HStack {
+								VStack(alignment: .leading, spacing: 2) {
+									Text(s.name).font(.body)
+									Text("\(s.host):\(s.port)").font(.caption).foregroundStyle(.secondary)
+								}
+								Spacer()
+								if client.host == s.host && client.port == s.port {
+									Image(systemName: "checkmark").foregroundStyle(.tint)
+								}
+							}
+						}
+					}
+				}
+			}
 			Section("pipe-bridge") {
 				TextField("Host", text: $client.host)
 					.textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -41,6 +63,8 @@ struct ContentView: View {
 			}
 		}
 		.navigationTitle("Pipe")
+		.task { discovery.start() }
+		.onDisappear { discovery.stop() }
 	}
 
 	private var sessionList: some View {
