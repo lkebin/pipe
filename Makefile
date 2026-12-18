@@ -12,7 +12,7 @@ EXT_DST      := $(HOME)/.pi/agent/extensions/pi-pipe.ts
 
 IOS_DIR      := ios
 SCHEME       := PipeChat
-BUNDLE       := cn.liukebin.pipechat
+BUNDLE       := cn.liukebin.pipe
 SIMULATOR    := iPhone 18 Pro
 DEST         := platform=iOS Simulator,name=$(SIMULATOR)
 DERIVED      := $(IOS_DIR)/build/DerivedData

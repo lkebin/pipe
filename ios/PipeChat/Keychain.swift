@@ -16,7 +16,7 @@ struct BridgeProfile: Identifiable, Codable, Hashable {
 
 /// Keychain storage for saved bridge profiles.
 enum Keychain {
-	private static let service = "cn.liukebin.pipechat"
+	private static let service = "cn.liukebin.pipe"
 	private static let account = "bridges"
 
 	private static func query(_ account: String) -> [String: Any] {

@@ -17,6 +17,8 @@ targets:
       path: PipeChat/Info.plist
       properties:
         UILaunchScreen: {}
+        CFBundleDisplayName: Pipe
+        CFBundleName: Pipe
         NSLocalNetworkUsageDescription: Pipe connects to the pipe-bridge on your local network.
         NSBonjourServices:
           - _pipe-bridge._tcp
@@ -24,7 +26,7 @@ targets:
           NSAllowsLocalNetworking: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipechat
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipe
         CODE_SIGN_ENTITLEMENTS: PipeChat/PipeChat.entitlements
         MARKETING_VERSION: 0.1.0
         CURRENT_PROJECT_VERSION: 1
@@ -39,7 +41,7 @@ targets:
       - target: PipeChat
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipechat.tests
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipe.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.9"
   PipeChatUITests:
@@ -50,7 +52,7 @@ targets:
       - target: PipeChat
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipechat.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipe.uitests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.9"
 schemes:
