@@ -2,7 +2,7 @@ import Foundation
 
 /// A rendered chat item (user / assistant / tool).
 struct ChatItem: Identifiable, Equatable {
-	enum Kind: Equatable { case user, assistant, tool }
+	enum Kind: Equatable { case user, assistant, tool, notice }
 	let id: String
 	var kind: Kind
 	var text: String = ""

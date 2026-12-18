@@ -216,6 +216,16 @@ final class BridgeClient: ObservableObject {
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .tool,
 									  toolName: name, toolError: isErr, toolTruncated: true))
 			scrollTrigger += 1
+		case "session_compact":
+			let reason = event["reason"] as? String ?? ""
+			chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✓ Compacted (\(reason))"))
+			scrollTrigger += 1
+		case "session_compact_failed":
+			let aborted = event["aborted"] as? Bool ?? false
+			let err = event["errorMessage"] as? String ?? ""
+			let msg = aborted ? "Compact cancelled" : "Compact failed: \(err)"
+			chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✗ \(msg)"))
+			scrollTrigger += 1
 		default:
 			break
 		}

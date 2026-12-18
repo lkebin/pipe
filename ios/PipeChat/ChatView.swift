@@ -106,6 +106,15 @@ struct ChatView: View {
 				.padding(8)
 				.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
 			}
+		case .notice:
+			HStack {
+				Spacer()
+				Text(item.text)
+					.font(.caption)
+					.foregroundStyle(item.text.hasPrefix("✗") ? .red : .secondary)
+					.multilineTextAlignment(.center)
+				Spacer()
+			}
 		}
 	}
 

@@ -43,6 +43,8 @@ const FORWARDED_EVENTS = [
 	"agent_settled",
 	"turn_start",
 	"turn_end",
+	"session_compact",
+	"session_compact_failed",
 ] as const;
 
 export default function (pi: ExtensionAPI) {
@@ -111,6 +113,10 @@ export default function (pi: ExtensionAPI) {
 			case "tool_execution_end": {
 				return { type: event.type, toolName: event.toolName, toolCallId: event.toolCallId, isError: event.isError, truncated: true };
 			}
+			case "session_compact":
+				return { type: event.type, reason: event.reason };
+			case "session_compact_failed":
+				return { type: event.type, reason: event.reason, errorMessage: event.errorMessage, aborted: event.aborted };
 			default:
 				return event;
 		}
