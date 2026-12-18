@@ -5,11 +5,36 @@ final class PipeChatUITests: XCTestCase {
 		ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
 	}
 
+	/// Launch with env token → app opens the env bridge directly.
 	private func launchConnected() -> XCUIApplication {
 		let app = XCUIApplication()
 		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = envToken()
 		app.launch()
 		return app
+	}
+
+	private func waitSessions(_ app: XCUIApplication) {
+		let cell = app.cells.containing(NSPredicate(format: "label CONTAINS 'uitest-session'")).firstMatch
+		XCTAssertTrue(cell.waitForExistence(timeout: 15), "sessions list should appear")
+	}
+
+	private func waitBridgeList(_ app: XCUIApplication) {
+		XCTAssertTrue(app.navigationBars["Pipe"].waitForExistence(timeout: 10), "bridge list should appear")
+	}
+
+	/// Pop from the sessions screen back to the bridge list.
+	private func backToBridgeList(_ app: XCUIApplication) {
+		let back = app.navigationBars.buttons.element(boundBy: 0)
+		XCTAssertTrue(back.waitForExistence(timeout: 10), "back button should exist")
+		back.tap()
+		waitBridgeList(app)
+	}
+
+	/// On the bridge list, tap the saved profile for the env-connected bridge.
+	private func tapSavedBridge(_ app: XCUIApplication) {
+		let row = app.cells.containing(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch
+		XCTAssertTrue(row.waitForExistence(timeout: 8), "saved bridge row should exist")
+		row.tap()
 	}
 
 	/// Open the dedicated idle test session if present, else the first idle cell.
@@ -27,15 +52,6 @@ final class PipeChatUITests: XCTestCase {
 		let first = app.cells.firstMatch
 		XCTAssertTrue(first.waitForExistence(timeout: 15), "session list should appear")
 		first.tap()
-	}
-
-	/// On the bridge list, tap the saved profile for the env-connected bridge.
-	@discardableResult
-	private func tapSavedBridge(_ app: XCUIApplication) -> Bool {
-		let row = app.cells.containing(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch
-		guard row.waitForExistence(timeout: 8) else { return false }
-		row.tap()
-		return true
 	}
 
 	func testContinueConversation() throws {
@@ -58,12 +74,10 @@ final class PipeChatUITests: XCTestCase {
 		add(a)
 	}
 
-	func testDisconnectShowsDiscovery() throws {
+	func testBackShowsDiscovery() throws {
 		let app = launchConnected()
-
-		let disconnect = app.buttons["Disconnect"]
-		XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
-		disconnect.tap()
+		waitSessions(app)
+		backToBridgeList(app)
 
 		// Back on the bridge list: Bonjour discovery section lists the bridge.
 		let discovered = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'pipe-bridge on'")).firstMatch
@@ -74,25 +88,24 @@ final class PipeChatUITests: XCTestCase {
 		add(a)
 	}
 
-	func testManualDisconnectStaysDisconnected() throws {
+	func testLaunchDoesNotAutoConnect() throws {
+		// First establish + save a bridge via env, then return to the bridge list.
 		let app = launchConnected()
-		let disconnect = app.buttons["Disconnect"]
-		XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
-		disconnect.tap()
-		XCTAssertTrue(app.navigationBars["Pipe"].waitForExistence(timeout: 5))
+		waitSessions(app)
+		backToBridgeList(app)
 		app.terminate()
 
-		// Relaunch WITHOUT env token: a saved bridge exists, but the user
-		// manually disconnected — must NOT auto-connect.
+		// Relaunch WITHOUT env: app must land on the bridge list, not auto-connect.
 		let app2 = XCUIApplication()
 		app2.launch()
-		XCTAssertTrue(app2.navigationBars["Pipe"].waitForExistence(timeout: 10), "should stay on bridge list")
+		waitBridgeList(app2)
 		sleep(2)
-		XCTAssertFalse(app2.buttons["Disconnect"].exists, "must not auto-connect after manual disconnect")
+		let sessionCell = app2.cells.containing(NSPredicate(format: "label CONTAINS 'uitest-session'")).firstMatch
+		XCTAssertFalse(sessionCell.exists, "must not auto-connect on launch")
 
-		// Tapping the saved bridge connects.
-		XCTAssertTrue(tapSavedBridge(app2), "saved bridge row should exist")
-		XCTAssertTrue(app2.buttons["Disconnect"].waitForExistence(timeout: 10), "tapping a bridge should connect")
+		// Tapping a bridge opens its sessions and connects.
+		tapSavedBridge(app2)
+		waitSessions(app2)
 	}
 
 	func testScrollDismissesKeyboard() throws {
@@ -111,32 +124,29 @@ final class PipeChatUITests: XCTestCase {
 
 	func testRestartShowsDiscovery() throws {
 		let app = launchConnected()
-		let disconnect = app.buttons["Disconnect"]
-		XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
-		disconnect.tap()
-		XCTAssertTrue(app.navigationBars["Pipe"].waitForExistence(timeout: 5))
+		waitSessions(app)
+		backToBridgeList(app)
 		app.terminate()
 		sleep(1)
 
 		let app2 = XCUIApplication()
 		app2.launch()
-		XCTAssertTrue(app2.navigationBars["Pipe"].waitForExistence(timeout: 10))
+		waitBridgeList(app2)
 		let discovered = app2.staticTexts.containing(NSPredicate(format: "label CONTAINS 'pipe-bridge on'")).firstMatch
 		XCTAssertTrue(discovered.waitForExistence(timeout: 15), "discovered bridge should appear after restart")
 		let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
 		a.name = "restart-discovery"; a.lifetime = .keepAlways
 		add(a)
-		// Leave connected for subsequent tests.
-		XCTAssertTrue(tapSavedBridge(app2))
-		XCTAssertTrue(app2.buttons["Disconnect"].waitForExistence(timeout: 10))
+
+		// Tapping a bridge connects and shows its sessions.
+		tapSavedBridge(app2)
+		waitSessions(app2)
 	}
 
 	func testAddMultipleBridges() throws {
 		let app = launchConnected()
-		let disconnect = app.buttons["Disconnect"]
-		XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
-		disconnect.tap()
-		XCTAssertTrue(app.navigationBars["Pipe"].waitForExistence(timeout: 5))
+		waitSessions(app)
+		backToBridgeList(app)
 
 		func addBridge(host: String, token: String) {
 			app.buttons["addBridge"].tap()

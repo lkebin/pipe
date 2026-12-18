@@ -60,8 +60,6 @@ final class BridgeClient: ObservableObject {
 	var maxConnectFailures = 2
 	private var failureCount = 0
 	private var connectTimeoutTask: Task<Void, Never>?
-	private static let manualDisconnectKey = "pipe.manualDisconnect"
-	private static let lastBridgeKey = "pipe.lastBridgeID"
 
 	init() {
 		bridges = Keychain.loadBridges()
@@ -101,7 +99,6 @@ final class BridgeClient: ObservableObject {
 
 	func connect() {
 		userDisconnected = false
-		UserDefaults.standard.set(false, forKey: Self.manualDisconnectKey)
 		reconnectTimer?.invalidate(); reconnectTimer = nil
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
 		task?.cancel(with: .normalClosure, reason: nil)
@@ -135,9 +132,7 @@ final class BridgeClient: ObservableObject {
 	}
 
 	func disconnect() {
-		// Persist so the next app launch does not auto-connect either.
 		userDisconnected = true
-		UserDefaults.standard.set(true, forKey: Self.manualDisconnectKey)
 		reconnectTimer?.invalidate(); reconnectTimer = nil
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
 		failureCount = 0
@@ -146,6 +141,8 @@ final class BridgeClient: ObservableObject {
 		state = .disconnected
 		sessions = []
 		currentBridgeID = nil
+		currentSessionID = nil
+		chatItems = []
 	}
 
 	/// Connect to a saved bridge profile.
@@ -154,7 +151,6 @@ final class BridgeClient: ObservableObject {
 		currentBridgeID = bridge.id
 		failureCount = 0
 		reconnectDelay = 1
-		UserDefaults.standard.set(bridge.id.uuidString, forKey: Self.lastBridgeKey)
 		connect()
 	}
 
@@ -171,9 +167,6 @@ final class BridgeClient: ObservableObject {
 		bridges.removeAll { $0.id == bridge.id }
 		Keychain.saveBridges(bridges)
 		if currentBridgeID == bridge.id { disconnect() }
-		if UserDefaults.standard.string(forKey: Self.lastBridgeKey) == bridge.id.uuidString {
-			UserDefaults.standard.removeObject(forKey: Self.lastBridgeKey)
-		}
 	}
 
 	/// Save or update the profile for the currently connected bridge.
@@ -189,9 +182,6 @@ final class BridgeClient: ObservableObject {
 			currentBridgeID = profile.id
 		}
 		Keychain.saveBridges(bridges)
-		if let id = currentBridgeID {
-			UserDefaults.standard.set(id.uuidString, forKey: Self.lastBridgeKey)
-		}
 	}
 
 	/// Reconnect if not already connected/connecting (e.g. after foreground).
@@ -202,8 +192,9 @@ final class BridgeClient: ObservableObject {
 	}
 
 	/// Foreground liveness check: ping a live socket; reconnect if dead or down.
+	/// Only applies while a bridge is open (sessions screen is showing).
 	func checkConnection() {
-		guard !userDisconnected else { return }
+		guard !userDisconnected, currentBridgeID != nil else { return }
 		if state == .connected, let t = task {
 			t.sendPing { [weak self] error in
 				Task { @MainActor in
@@ -231,25 +222,24 @@ final class BridgeClient: ObservableObject {
 
 	func refresh() { send(["type": "list_sessions"]) }
 
-	/// Restore saved credentials and connect automatically (used at launch).
-	func autoConnect() {
-		if let envToken = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"], !envToken.isEmpty {
-			token = envToken
-			if let h = ProcessInfo.processInfo.environment["PIPE_BRIDGE_HOST"], !h.isEmpty { host = h }
-			if let p = ProcessInfo.processInfo.environment["PIPE_BRIDGE_PORT"], !p.isEmpty { port = p }
-			connect()
-			return
+	/// Bridge profile derived from launch environment (dev / UI tests).
+	static func envProfile() -> BridgeProfile? {
+		guard let t = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"], !t.isEmpty else { return nil }
+		let host = ProcessInfo.processInfo.environment["PIPE_BRIDGE_HOST"].flatMap { $0.isEmpty ? nil : $0 } ?? "127.0.0.1"
+		let port = ProcessInfo.processInfo.environment["PIPE_BRIDGE_PORT"].flatMap { $0.isEmpty ? nil : $0 } ?? "7777"
+		return BridgeProfile(name: host, host: host, port: port, token: t)
+	}
+
+	/// Return an existing profile matching host/port (updating its token) or add a new one.
+	func ensureBridge(_ profile: BridgeProfile) -> BridgeProfile {
+		if let idx = bridges.firstIndex(where: { $0.host == profile.host && $0.port == profile.port }) {
+			bridges[idx].token = profile.token
+			Keychain.saveBridges(bridges)
+			return bridges[idx]
 		}
-		let lastID = UserDefaults.standard.string(forKey: Self.lastBridgeKey).flatMap(UUID.init(uuidString:))
-		guard let bridge = bridges.first(where: { $0.id == lastID }) ?? bridges.first else { return }
-		// Skip auto-connect if the user manually disconnected last time.
-		if UserDefaults.standard.bool(forKey: Self.manualDisconnectKey) {
-			host = bridge.host; port = bridge.port; token = bridge.token
-			currentBridgeID = bridge.id
-			userDisconnected = true
-			return
-		}
-		connect(to: bridge)
+		bridges.append(profile)
+		Keychain.saveBridges(bridges)
+		return profile
 	}
 
 	/// Persist connection credentials after a successful handshake.

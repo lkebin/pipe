@@ -6,7 +6,6 @@ struct PipeChatApp: App {
 	var body: some Scene {
 		WindowGroup {
 			ContentView().environmentObject(client)
-				.task { client.autoConnect() }
 		}
 	}
 }
