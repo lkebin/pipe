@@ -444,8 +444,14 @@ final class BridgeClient: ObservableObject {
 			isRunning = true
 		case "agent_settled", "agent_end":
 			isRunning = false
-			if type == "agent_settled", let id = currentSessionID {
-				requestHistory(id, mode: "replace") // canonicalize live items
+			if type == "agent_settled" {
+				// A settled run has no remaining queued work: any pending
+				// steer/follow-up bubble that was never delivered (e.g. aborted,
+				// which returns queued messages to the editor) is stale.
+				chatItems.removeAll { !$0.pending.isEmpty }
+				if let id = currentSessionID {
+					requestHistory(id, mode: "replace") // canonicalize live items
+				}
 			}
 		case "message_end":
 			flushDeltas() // ensure any buffered streamed text lands before the final message

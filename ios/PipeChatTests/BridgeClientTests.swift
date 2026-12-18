@@ -265,7 +265,9 @@ final class BridgeClientTests: XCTestCase {
 		c.openSession("s1")
 		replyHistory(c, session: "s1", entries: [])
 		c.followUp("later")
-		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "agent_settled", "aborted": false]])
+		// Reconnect (hello_ack) refreshes history with a replace while the queued
+		// follow-up is still pending.
+		send(c, ["type": "hello_ack"])
 		guard let reqId = c.pendingHistory.first(where: { $0.value.mode == "replace" })?.key else {
 			XCTFail("no replace request"); return
 		}
@@ -274,6 +276,17 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.chatItems.first?.text, "old")
 		XCTAssertEqual(c.chatItems.last?.pending, "followup")
 		XCTAssertEqual(c.chatItems.last?.text, "later")
+	}
+
+	func testPendingClearedWhenAgentSettlesAborted() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.steer("change plan")
+		XCTAssertEqual(c.chatItems.last?.pending, "steer")
+		// Aborted run settles without delivering the queued steer → stale bubble removed.
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "agent_settled", "aborted": true]])
+		XCTAssertEqual(c.chatItems.filter { !$0.pending.isEmpty }.count, 0)
 	}
 
 	// MARK: - ChatParser
