@@ -4,6 +4,7 @@ struct ChatView: View {
 	@EnvironmentObject private var client: BridgeClient
 	let session: SessionInfo
 	@State private var input = ""
+	@State private var expanded: Set<String> = []
 
 	var body: some View {
 		VStack(spacing: 0) {
@@ -66,20 +67,8 @@ struct ChatView: View {
 			}
 		case .assistant:
 			VStack(alignment: .leading, spacing: 6) {
-				if item.thinkingTruncated {
-					Button {
-						client.requestEntry(item.entryId)
-					} label: {
-						Label("Thinking (\(item.thinkingChars) chars)", systemImage: "brain")
-							.font(.caption)
-							.foregroundStyle(.secondary)
-					}
-					.buttonStyle(.plain)
-				} else if !item.thinking.isEmpty {
-					DisclosureGroup("Thinking") {
-						Text(item.thinking).font(.caption).foregroundStyle(.secondary)
-					}
-					.font(.caption)
+				if item.thinkingTruncated || !item.thinking.isEmpty {
+					thinkingRow(item)
 				}
 				if !item.text.isEmpty {
 					Text(item.text)
@@ -89,30 +78,7 @@ struct ChatView: View {
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
 		case .tool:
-			if item.toolTruncated {
-				Button {
-					if !item.entryId.isEmpty { client.requestEntry(item.entryId) }
-				} label: {
-					Label(item.toolName, systemImage: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
-						.font(.caption)
-						.foregroundStyle(item.toolError ? .red : .primary)
-				}
-				.buttonStyle(.plain)
-				.padding(8)
-				.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-			} else {
-				DisclosureGroup {
-					Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
-						.font(.caption.monospaced())
-						.foregroundStyle(item.toolError ? .red : .secondary)
-				} label: {
-					Label(item.toolName, systemImage: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
-						.font(.caption)
-						.foregroundStyle(item.toolError ? .red : .primary)
-				}
-				.padding(8)
-				.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-			}
+			toolRow(item)
 		case .notice:
 			HStack {
 				Spacer()
@@ -123,6 +89,70 @@ struct ChatView: View {
 				Spacer()
 			}
 		}
+	}
+
+	private func toggleRow(_ item: ChatItem, needsLoad: Bool) {
+		if needsLoad {
+			if !item.entryId.isEmpty { client.requestEntry(item.entryId) }
+			expanded.insert(item.id)
+		} else if expanded.contains(item.id) {
+			expanded.remove(item.id)
+		} else {
+			expanded.insert(item.id)
+		}
+	}
+
+	private func thinkingRow(_ item: ChatItem) -> some View {
+		let isOpen = expanded.contains(item.id)
+		return VStack(alignment: .leading, spacing: 4) {
+			Button {
+				toggleRow(item, needsLoad: item.thinkingTruncated)
+			} label: {
+				HStack(spacing: 4) {
+					Image(systemName: "brain")
+					Text(item.thinkingTruncated ? "Thinking (\(item.thinkingChars) chars)" : "Thinking")
+					Image(systemName: "chevron.right")
+						.rotationEffect(.degrees(isOpen ? 90 : 0))
+				}
+				.font(.caption)
+				.foregroundStyle(.secondary)
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			if isOpen && !item.thinkingTruncated && !item.thinking.isEmpty {
+				Text(item.thinking)
+					.font(.caption)
+					.foregroundStyle(.secondary)
+			}
+		}
+	}
+
+	private func toolRow(_ item: ChatItem) -> some View {
+		let isOpen = expanded.contains(item.id)
+		return VStack(alignment: .leading, spacing: 4) {
+			Button {
+				toggleRow(item, needsLoad: item.toolTruncated)
+			} label: {
+				HStack(spacing: 6) {
+					Image(systemName: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
+					Text(item.toolName)
+					Spacer(minLength: 0)
+					Image(systemName: "chevron.right")
+						.rotationEffect(.degrees(isOpen ? 90 : 0))
+				}
+				.font(.caption)
+				.foregroundStyle(item.toolError ? .red : .primary)
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			if isOpen && !item.toolTruncated {
+				Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
+					.font(.caption.monospaced())
+					.foregroundStyle(item.toolError ? .red : .secondary)
+			}
+		}
+		.padding(8)
+		.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
 	}
 
 	private static let commands: [(cmd: String, hint: String)] = [
