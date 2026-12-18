@@ -8,6 +8,8 @@ struct SessionInfo: Identifiable, Decodable, Equatable {
 	var model: String?
 	var status: String?
 	var displayName: String { name ?? cwd ?? id }
+	var title: String { name ?? (cwd.map { ($0 as NSString).lastPathComponent }) ?? id }
+	var subtitle: String? { cwd }
 }
 
 /// WebSocket client to pipe-bridge. M1: connect + list sessions.
@@ -74,9 +76,15 @@ final class BridgeClient: ObservableObject {
 
 	func sendPrompt(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
-		chatItems.append(ChatItem(id: UUID().uuidString, kind: .user, text: text))
-		scrollTrigger += 1
+		// Do not append locally: the user message_end event renders it (avoids dup).
 		send(["type": "prompt", "sessionID": id, "message": text])
+	}
+
+	func compact(_ instructions: String = "") {
+		guard let id = currentSessionID else { return }
+		var req: [String: Any] = ["type": "compact", "sessionID": id]
+		if !instructions.isEmpty { req["message"] = instructions }
+		send(req)
 	}
 
 	func steer(_ text: String) {

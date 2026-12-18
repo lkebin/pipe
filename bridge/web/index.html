@@ -274,8 +274,19 @@ function updateInputState() {
 function submit() {
   const text = $("input").value.trim();
   if (!text || !currentSession) return;
-  if (running) { send({ type: "steer", sessionID: currentSession, message: text }); }
-  else { addBubble("user", text); send({ type: "prompt", sessionID: currentSession, message: text }); }
+  if (text.startsWith("/")) {
+    const sp = text.indexOf(" ");
+    const cmd = (sp < 0 ? text : text.slice(0, sp)).toLowerCase();
+    const rest = sp < 0 ? "" : text.slice(sp + 1);
+    if (cmd === "/compact") send({ type: "compact", sessionID: currentSession, message: rest });
+    else if (cmd === "/abort") send({ type: "abort", sessionID: currentSession });
+    else if (cmd === "/steer") send({ type: "steer", sessionID: currentSession, message: rest });
+    $("input").value = "";
+    return;
+  }
+  // User bubble is rendered by the message_end event (avoid duplicate).
+  if (running) send({ type: "steer", sessionID: currentSession, message: text });
+  else send({ type: "prompt", sessionID: currentSession, message: text });
   $("input").value = "";
 }
 function scrollBottom() { const m = $("messages"); m.scrollTop = m.scrollHeight; }

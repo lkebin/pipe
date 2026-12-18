@@ -31,8 +31,18 @@ struct ChatView: View {
 			}
 			inputBar
 		}
-		.navigationTitle(session.displayName)
+		.navigationTitle("")
 		.navigationBarTitleDisplayMode(.inline)
+		.toolbar {
+			ToolbarItem(placement: .principal) {
+				VStack(spacing: 1) {
+					Text(session.title).font(.headline).lineLimit(1)
+					if let sub = session.subtitle {
+						Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+					}
+				}
+			}
+		}
 		.onAppear { client.openSession(session.id) }
 		.onDisappear { client.closeSession() }
 	}
@@ -99,24 +109,67 @@ struct ChatView: View {
 		}
 	}
 
-	private var inputBar: some View {
-		HStack(spacing: 8) {
-			TextField("Message…", text: $input, axis: .vertical)
-				.textFieldStyle(.roundedBorder)
-				.lineLimit(1...4)
-				.accessibilityIdentifier("chatInput")
-			if client.isRunning {
-				Button { client.abort() } label: { Image(systemName: "stop.circle") }
-				Button { client.steer(input); input = "" } label: { Image(systemName: "arrow.turn.down.right") }
-			} else {
-				Button {
-					client.sendPrompt(input); input = ""
-				} label: { Image(systemName: "arrow.up.circle.fill") }
-				.disabled(input.isEmpty)
-				.accessibilityIdentifier("sendButton")
+	private static let commands = ["/compact", "/abort", "/steer"]
+
+	private func submit() {
+		let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !text.isEmpty else { return }
+		if text.hasPrefix("/") {
+			let parts = text.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+			let cmd = String(parts[0]).lowercased()
+			let rest = parts.count > 1 ? String(parts[1]) : ""
+			switch cmd {
+			case "/compact": client.compact(rest)
+			case "/abort": client.abort()
+			case "/steer": client.steer(rest)
+			default: break
 			}
+			input = ""
+			return
 		}
-		.padding(10)
+		if client.isRunning { client.steer(text) } else { client.sendPrompt(text) }
+		input = ""
+	}
+
+	private var commandBar: some View {
+		ScrollView(.horizontal, showsIndicators: false) {
+			HStack(spacing: 8) {
+				ForEach(Self.commands.filter { $0.hasPrefix(input.lowercased()) || input == "/" }, id: \.self) { cmd in
+					Button(cmd) { input = cmd + " " }
+						.font(.caption.monospaced())
+						.padding(.horizontal, 10).padding(.vertical, 5)
+						.background(Color.accentColor.opacity(0.15), in: Capsule())
+				}
+			}
+			.padding(.horizontal, 12)
+		}
+		.frame(height: 30)
+	}
+
+	private var inputBar: some View {
+		VStack(spacing: 6) {
+			if input.hasPrefix("/") { commandBar }
+			HStack(alignment: .bottom, spacing: 10) {
+				TextField("Message…", text: $input, axis: .vertical)
+					.textFieldStyle(.plain)
+					.font(.body)
+					.lineLimit(1...6)
+					.padding(.horizontal, 14).padding(.vertical, 10)
+					.background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
+					.accessibilityIdentifier("chatInput")
+					.onSubmit(submit)
+				if client.isRunning {
+					Button { client.abort() } label: { Image(systemName: "stop.circle.fill").font(.title2) }
+						.foregroundStyle(.red)
+					Button { client.steer(input); input = "" } label: { Image(systemName: "arrow.turn.down.right.circle.fill").font(.title2) }
+				} else {
+					Button(action: submit) { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+						.disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+						.accessibilityIdentifier("sendButton")
+				}
+			}
+			.padding(.horizontal, 12).padding(.vertical, 8)
+		}
 		.background(.bar)
 	}
 }

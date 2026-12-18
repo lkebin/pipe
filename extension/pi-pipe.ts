@@ -59,6 +59,7 @@ export default function (pi: ExtensionAPI) {
 	let stopped = false;
 	let switching = false;
 	let sessionManager: any = null;
+	let ctxRef: any = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const send = (obj: unknown) => {
@@ -197,6 +198,16 @@ export default function (pi: ExtensionAPI) {
 				send({ type: "entry", sessionID: (meta as any).id, entryId: msg.entryId, entry });
 				break;
 			}
+			case "compact": {
+				if (!ctxRef) break;
+				log("compact requested");
+				try {
+					ctxRef.compact(msg.message ? { customInstructions: msg.message } : undefined);
+				} catch (e) {
+					log("compact failed:", String(e));
+				}
+				break;
+			}
 		}
 	};
 
@@ -208,6 +219,7 @@ export default function (pi: ExtensionAPI) {
 		try {
 			const sm = ctx.sessionManager;
 			sessionManager = sm;
+			ctxRef = ctx;
 			meta = {
 				id: sm.getSessionId(),
 				name: sm.getSessionName() ?? undefined,

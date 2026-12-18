@@ -46,13 +46,13 @@ struct ContentView: View {
 				NavigationLink(value: s.id) {
 					VStack(alignment: .leading, spacing: 3) {
 						HStack {
-							Text(s.displayName).font(.headline)
+							Text(s.title).font(.headline).lineLimit(1)
 							Spacer()
 							Text(s.status ?? "")
 								.font(.caption)
 								.foregroundStyle(s.status == "idle" ? .green : .secondary)
 						}
-						if let cwd = s.cwd { Text(cwd).font(.caption).foregroundStyle(.secondary) }
+						if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
 					}
 				}
 			}
