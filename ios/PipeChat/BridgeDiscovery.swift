@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct DiscoveredBridge: Identifiable, Equatable {
 	let id: String
@@ -7,7 +8,8 @@ struct DiscoveredBridge: Identifiable, Equatable {
 	let port: String
 }
 
-/// Discovers pipe-bridge instances advertised via Bonjour (`_pipe-bridge._tcp`).
+/// Discovers pipe-bridge instances advertised via Bonjour (`_pipe-bridge._tcp`)
+/// and resolves them to a LAN IPv4 address (preferred over the `.local` name).
 @MainActor
 final class BridgeDiscovery: NSObject, ObservableObject {
 	@Published var services: [DiscoveredBridge] = []
@@ -53,17 +55,45 @@ extension BridgeDiscovery: NetServiceBrowserDelegate, NetServiceDelegate {
 
 	nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
 		let name = sender.name
-		let host = (sender.hostName ?? "").hasSuffix(".") ? String((sender.hostName ?? "").dropLast()) : (sender.hostName ?? "")
 		let port = String(sender.port)
+		let hostName = (sender.hostName ?? "").hasSuffix(".") ? String((sender.hostName ?? "").dropLast()) : (sender.hostName ?? "")
+		let ip = Self.bestIPv4(from: sender.addresses) ?? hostName
 		Task { @MainActor in
-			guard !host.isEmpty, sender.port > 0 else { return }
-			self.byName[name] = DiscoveredBridge(id: name, name: name, host: host, port: port)
+			guard !ip.isEmpty, sender.port > 0 else { return }
+			self.byName[name] = DiscoveredBridge(id: name, name: name, host: ip, port: port)
 			self.publish()
 		}
 	}
 
 	nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
 		// ignore
+	}
+
+	/// Best non-link-local IPv4 from the resolved addresses (private ranges preferred).
+	private nonisolated static func bestIPv4(from addresses: [Data]?) -> String? {
+		guard let addresses else { return nil }
+		var candidates: [String] = []
+		for data in addresses {
+			let ip: String? = data.withUnsafeBytes { raw -> String? in
+				guard let base = raw.baseAddress else { return nil }
+				let family = base.assumingMemoryBound(to: sockaddr.self).pointee.sa_family
+				guard family == sa_family_t(AF_INET) else { return nil }
+				let addr = base.assumingMemoryBound(to: sockaddr_in.self).pointee
+				var sin = addr.sin_addr
+				var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+				guard inet_ntop(AF_INET, &sin, &buf, socklen_t(INET_ADDRSTRLEN)) != nil else { return nil }
+				return String(cString: buf)
+			}
+			if let ip, !ip.hasPrefix("169.254."), ip != "0.0.0.0" {
+				candidates.append(ip)
+			}
+		}
+		guard !candidates.isEmpty else { return nil }
+		// Prefer RFC1918 addresses: 192.168.x.x > 10.x.x.x > 172.16-31.x.x
+		if let ip = candidates.first(where: { $0.hasPrefix("192.168.") }) { return ip }
+		if let ip = candidates.first(where: { $0.hasPrefix("10.") }) { return ip }
+		if let ip = candidates.first(where: { $0.hasPrefix("172.") }) { return ip }
+		return candidates.first
 	}
 
 	private func publish() {
