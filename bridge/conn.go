@@ -3,12 +3,34 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log"
+	"net"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 )
+
+// verboseLog logs every connection close (including normal client disconnects).
+// Off by default: only anomalies (ping timeouts, write errors, unexpected
+// read errors) are logged.
+var verboseLog = false
+
+// isExpectedClose reports whether err is a routine disconnect (client/app
+// closed the socket, process exited, phone suspended, network dropped).
+func isExpectedClose(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "received close frame") ||
+		strings.Contains(msg, "EOF") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe")
+}
 
 // Conn wraps a websocket connection with a serialized write pump.
 type Conn struct {
@@ -78,7 +100,9 @@ func (c *Conn) readPump() {
 	for {
 		_, data, err := c.ws.Read(ctx)
 		if err != nil {
-			log.Printf("readPump ended (%s session=%s): %v", c.role, c.sessionID, err)
+			if verboseLog || !isExpectedClose(err) {
+				log.Printf("readPump ended (%s session=%s): %v", c.role, c.sessionID, err)
+			}
 			break
 		}
 		var msg Message
