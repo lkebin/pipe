@@ -1,0 +1,225 @@
+import XCTest
+@testable import PipeChat
+
+@MainActor
+final class BridgeClientTests: XCTestCase {
+	private func send(_ client: BridgeClient, _ obj: [String: Any]) {
+		let data = try! JSONSerialization.data(withJSONObject: obj)
+		client.handle(String(data: data, encoding: .utf8)!)
+	}
+
+	private func replaceReqId(_ client: BridgeClient, for session: String) -> String? {
+		client.pendingHistory.first { $0.value.session == session && $0.value.mode == "replace" }?.key
+	}
+
+	private func replyHistory(_ client: BridgeClient, session: String, entries: [[String: Any]],
+	                          hasMore: Bool = false, before: String? = nil) {
+		guard let reqId = replaceReqId(client, for: session) else {
+			XCTFail("no pending replace request")
+			return
+		}
+		var msg: [String: Any] = [
+			"type": "history", "sessionID": session, "reqId": reqId,
+			"entries": entries, "hasMore": hasMore,
+		]
+		if let before { msg["before"] = before }
+		send(client, msg)
+	}
+
+	private func userEntry(_ id: String, _ text: String) -> [String: Any] {
+		["id": id, "type": "message", "message": ["role": "user", "content": text]]
+	}
+
+	// MARK: - History correlation
+
+	func testUncorrelatedHistoryIsIgnored() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		send(c, ["type": "history", "sessionID": "s1", "reqId": "bogus",
+		          "entries": [userEntry("e1", "old")], "hasMore": false])
+		XCTAssertTrue(c.chatItems.isEmpty, "history with unknown reqId must be ignored")
+	}
+
+	func testCorrelatedHistoryReplacesChat() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [userEntry("e1", "hi")])
+		XCTAssertEqual(c.chatItems.count, 1)
+		XCTAssertEqual(c.chatItems.first?.text, "hi")
+	}
+
+	func testHistoryForOtherSessionIgnored() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		let reqId = replaceReqId(c, for: "s1")!
+		// Response claims a different sessionID than the request → ignore.
+		send(c, ["type": "history", "sessionID": "s2", "reqId": reqId,
+		          "entries": [userEntry("e1", "x")], "hasMore": false])
+		XCTAssertTrue(c.chatItems.isEmpty)
+	}
+
+	// MARK: - Event filtering
+
+	func testEventsFilteredBySessionID() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [userEntry("e1", "hi")])
+
+		// Event for another session must not touch the current chat.
+		send(c, ["type": "event", "sessionID": "other",
+		          "event": ["type": "tool_execution_end", "toolName": "bash", "isError": false]])
+		XCTAssertEqual(c.chatItems.count, 1, "foreign session event must be ignored")
+
+		// Event for the current session is applied.
+		send(c, ["type": "event", "sessionID": "s1",
+		          "event": ["type": "tool_execution_end", "toolName": "bash", "isError": false]])
+		XCTAssertEqual(c.chatItems.count, 2)
+		XCTAssertEqual(c.chatItems.last?.kind, .tool)
+	}
+
+	func testStatusFilteredBySessionID() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "status", "sessionID": "other", "status": "running"])
+		XCTAssertFalse(c.isRunning)
+		send(c, ["type": "status", "sessionID": "s1", "status": "running"])
+		XCTAssertTrue(c.isRunning)
+	}
+
+	func testEntryResponseAppliesToCurrentSessionOnly() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [
+			["id": "e1", "type": "message", "message": ["role": "toolResult",
+				"toolName": "bash", "toolCallId": "t1", "isError": false, "truncated": true]],
+		])
+		XCTAssertEqual(c.chatItems.first?.toolTruncated, true)
+
+		// Foreign session's entry is ignored.
+		send(c, ["type": "entry", "sessionID": "other", "entryId": "e1",
+		          "entry": ["id": "e1", "message": ["role": "toolResult", "content": "FULL"]]])
+		XCTAssertEqual(c.chatItems.first?.toolResult, "")
+
+		send(c, ["type": "entry", "sessionID": "s1", "entryId": "e1",
+		          "entry": ["id": "e1", "message": ["role": "toolResult", "content": [["type": "text", "text": "FULL"]]]]])
+		XCTAssertEqual(c.chatItems.first?.toolResult, "FULL")
+		XCTAssertEqual(c.chatItems.first?.toolTruncated, false)
+	}
+
+	// MARK: - Streaming coalescing
+
+	func testStreamingDeltasCoalescedIntoOneBubble() async throws {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		let before = c.scrollTrigger
+
+		for chunk in ["Hel", "lo ", "world"] {
+			send(c, ["type": "event", "sessionID": "s1",
+			          "event": ["type": "message_update",
+			                    "assistantMessageEvent": ["type": "text_delta", "delta": chunk]]])
+		}
+		// Nothing published until the 50ms batch fires.
+		XCTAssertTrue(c.chatItems.isEmpty)
+		try await Task.sleep(nanoseconds: 200_000_000)
+		XCTAssertEqual(c.chatItems.count, 1)
+		XCTAssertEqual(c.chatItems.last?.text, "Hello world")
+		XCTAssertEqual(c.chatItems.last?.streaming, true)
+		XCTAssertEqual(c.scrollTrigger, before + 1, "one publish + scroll per batch")
+	}
+
+	func testMessageEndReplacesStreamingBubble() async throws {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "event", "sessionID": "s1",
+		          "event": ["type": "message_update",
+		                    "assistantMessageEvent": ["type": "text_delta", "delta": "partial"]]])
+		// message_end arrives before the 50ms batch: buffered text must be flushed first.
+		send(c, ["type": "event", "sessionID": "s1",
+		          "event": ["type": "message_end",
+		                    "message": ["role": "assistant", "timestamp": 123,
+		                                "content": [["type": "text", "text": "final answer"]]]]])
+		XCTAssertEqual(c.chatItems.count, 1)
+		XCTAssertEqual(c.chatItems.last?.text, "final answer")
+		XCTAssertEqual(c.chatItems.last?.streaming, false)
+		try await Task.sleep(nanoseconds: 150_000_000)
+		XCTAssertEqual(c.chatItems.count, 1, "no extra bubble after final message")
+	}
+
+	// MARK: - Errors
+
+	func testHistoryErrorKeepsChatAndClearsPending() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [userEntry("e1", "keep me")], hasMore: true, before: "b0")
+		XCTAssertEqual(c.pendingHistory.count, 0)
+		c.loadOlder()
+		XCTAssertEqual(c.pendingHistory.count, 1)
+		let pend = c.pendingHistory.keys.first!
+		send(c, ["type": "error", "error": "session offline", "sessionID": "s1", "reqId": pend])
+		XCTAssertEqual(c.pendingHistory.count, 0, "error should release the failed request")
+		XCTAssertEqual(c.chatItems.first?.text, "keep me", "error must not wipe the chat")
+	}
+
+	func testCommandErrorShowsNoticeNotConnectScreen() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "error", "error": "session not connected", "sessionID": "s1"])
+		XCTAssertEqual(c.chatItems.last?.kind, .notice)
+		XCTAssertNotEqual(c.state, .failed("session not connected"))
+	}
+
+	func testAuthErrorSetsFailed() {
+		let c = BridgeClient()
+		send(c, ["type": "error", "error": "invalid token"])
+		if case .failed(let msg) = c.state {
+			XCTAssertEqual(msg, "invalid token")
+		} else {
+			XCTFail("auth error should set failed state, got \(c.state)")
+		}
+	}
+
+	// MARK: - ChatParser
+
+	func testChatParserHistoryStubs() {
+		let entry: [String: Any] = [
+			"id": "e1", "type": "message",
+			"message": ["role": "assistant", "content": [
+				["type": "thinking", "truncated": true, "chars": 42],
+				["type": "text", "text": "hello"],
+			]],
+		]
+		let item = ChatParser.fromEntry(entry)
+		XCTAssertEqual(item?.kind, .assistant)
+		XCTAssertEqual(item?.text, "hello")
+		XCTAssertEqual(item?.thinkingTruncated, true)
+		XCTAssertEqual(item?.thinkingChars, 42)
+
+		let toolEntry: [String: Any] = [
+			"id": "e2", "type": "message",
+			"message": ["role": "toolResult", "toolName": "bash", "isError": false, "truncated": true],
+		]
+		let tool = ChatParser.fromEntry(toolEntry)
+		XCTAssertEqual(tool?.kind, .tool)
+		XCTAssertEqual(tool?.toolTruncated, true)
+		XCTAssertEqual(tool?.toolName, "bash")
+	}
+
+	func testChatParserMessageEnd() {
+		let msg: [String: Any] = [
+			"role": "assistant", "timestamp": 999,
+			"content": [
+				["type": "thinking", "thinking": "hmm"],
+				["type": "text", "text": "done"],
+			],
+		]
+		let item = ChatParser.fromMessageEnd(msg)
+		XCTAssertEqual(item?.kind, .assistant)
+		XCTAssertEqual(item?.text, "done")
+		XCTAssertEqual(item?.thinking, "hmm")
+		XCTAssertEqual(item?.streaming, false)
+	}
+}

@@ -1,15 +1,23 @@
 import XCTest
 
 final class PipeChatUITests: XCTestCase {
+	/// Open the dedicated idle test session if present, else the first cell.
+	private func openChat(_ app: XCUIApplication) {
+		let named = app.cells.containing(NSPredicate(format: "label CONTAINS 'uitest-session'")).firstMatch
+		if named.waitForExistence(timeout: 15) {
+			named.tap()
+			return
+		}
+		let first = app.cells.firstMatch
+		XCTAssertTrue(first.waitForExistence(timeout: 15), "session list should appear")
+		first.tap()
+	}
+
 	func testContinueConversation() throws {
 		let app = XCUIApplication()
 		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
 		app.launch()
-
-		// Session list appears (auto-connect via env).
-		let firstCell = app.cells.firstMatch
-		XCTAssertTrue(firstCell.waitForExistence(timeout: 15), "session list should appear")
-		firstCell.tap()
+		openChat(app)
 
 		// Chat view: type a prompt and send.
 		let input = app.textFields["chatInput"]
@@ -73,9 +81,7 @@ final class PipeChatUITests: XCTestCase {
 		let app = XCUIApplication()
 		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
 		app.launch()
-		let cell = app.cells.firstMatch
-		XCTAssertTrue(cell.waitForExistence(timeout: 15))
-		cell.tap()
+		openChat(app)
 		let input = app.textFields["chatInput"]
 		XCTAssertTrue(input.waitForExistence(timeout: 10))
 		input.tap()

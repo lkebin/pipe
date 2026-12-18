@@ -21,7 +21,7 @@ type Conn struct {
 }
 
 func newConn(ws *websocket.Conn, hub *Hub) *Conn {
-	c := &Conn{ws: ws, send: make(chan []byte, 64), hub: hub}
+	c := &Conn{ws: ws, send: make(chan []byte, 512), hub: hub}
 	go c.writePump()
 	return c
 }

@@ -17,6 +17,7 @@ type Hub struct {
 	meta         map[string]SessionMeta      // sessionID -> metadata
 	pending      map[string]pendingHistory // reqId -> requester for in-flight get_history
 	pendingOrder []string                 // FIFO order of pending reqIds (legacy fallback)
+	seq          uint64                   // monotonic counter for server-assigned reqIds
 }
 
 type pendingHistory struct {
@@ -179,7 +180,8 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		// route it back to this client only.
 		reqID := m.ReqID
 		if reqID == "" {
-			reqID = fmt.Sprintf("srv-%d", len(h.pending)+1)
+			h.seq++
+			reqID = fmt.Sprintf("srv-%d", h.seq)
 		}
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			h.pending[reqID] = pendingHistory{conn: c, session: m.SessionID}
@@ -187,7 +189,8 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 			ext.sendMsg(&Message{Type: "get_history", SessionID: m.SessionID, Limit: m.Limit, Before: m.Before, ReqID: reqID})
 		} else {
 			// Extension offline — no history available (bridge caches nothing).
-			c.sendMsg(&Message{Type: "history", SessionID: m.SessionID, ReqID: reqID, Entries: json.RawMessage("[]"), HasMore: false, Total: 0})
+			// Reply with an error so the client releases its pending request.
+			c.sendMsg(&Message{Type: "error", Error: "session offline", SessionID: m.SessionID, ReqID: reqID})
 		}
 	case "get_thinking":
 		if ext, ok := h.extensions[m.SessionID]; ok {
@@ -235,6 +238,14 @@ func (h *Hub) disconnect(c *Conn) {
 			if meta, ok := h.meta[c.sessionID]; ok {
 				meta.Status = "offline"
 				h.meta[c.sessionID] = meta
+			}
+			// Fail in-flight history requests for this session so clients
+			// stop waiting (they keep their existing chat on error).
+			for _, id := range append([]string(nil), h.pendingOrder...) {
+				if p, ok := h.pending[id]; ok && p.session == c.sessionID {
+					h.dropPending(id)
+					p.conn.sendMsg(&Message{Type: "error", Error: "session offline", SessionID: c.sessionID, ReqID: id})
+				}
 			}
 			h.broadcastSessions()
 		}

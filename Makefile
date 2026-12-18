@@ -25,7 +25,7 @@ PIPE_LOG     := $(HOME)/.pipe-bridge/pi-pipe.log
 .DEFAULT_GOAL := help
 .PHONY: help build build-bridge build-ios ios-project run-bridge \
         install-ext uninstall-ext install-ios launch-ios run-ios test-ios token logs dev clean \
-        ios-device ios-release ios-install ios-adhoc
+        ios-device ios-release ios-install ios-adhoc test-go test-unit test
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -76,10 +76,17 @@ launch-ios: install-ios ## Install + launch PipeChat (auto-connect with token)
 
 run-ios: launch-ios ## Alias of launch-ios
 
-test-ios: ios-project ## Run PipeChat UI tests
-	cd $(IOS_DIR) && TEST_RUNNER_PIPE_BRIDGE_TOKEN=$$(python3 -c "import json;print(json.load(open('$(CONFIG)'))['token'])" 2>/dev/null) \
-		xcodebuild test -project $(SCHEME).xcodeproj -scheme $(SCHEME)UITests \
+test-ios: ios-project ## Run PipeChat UI tests (auto-starts an idle "uitest-session")
+	@bash tools/run-ui-tests.sh
+
+test-go: ## Run bridge Go tests with race detector
+	cd $(BRIDGE_DIR) && go test -race ./...
+
+test-unit: ios-project ## Run PipeChat unit tests
+	cd $(IOS_DIR) && xcodebuild test -project $(SCHEME).xcodeproj -scheme $(SCHEME)Tests \
 		-destination '$(DEST)' -derivedDataPath build/DerivedData
+
+test: test-go test-unit test-ios ## Run all tests (Go + iOS unit + iOS UI)
 
 ## —— iOS device (signing: Automatic, team 4J4Z45BTCZ, cf. passx) ——
 

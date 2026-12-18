@@ -29,7 +29,7 @@ final class BridgeClient: ObservableObject {
 	@Published var scrollTrigger = 0
 	private var histBefore: String?
 	private var histLoading = false
-	private var pendingHistory: [String: (session: String, mode: String)] = [:]
+	var pendingHistory: [String: (session: String, mode: String)] = [:]
 
 	private var task: URLSessionWebSocketTask?
 	private let session = URLSession(configuration: .default)
@@ -80,7 +80,7 @@ final class BridgeClient: ObservableObject {
 		let url = URL(string: "ws://\(host):\(port)/ws")!
 		task = session.webSocketTask(with: url)
 		task?.resume()
-		receive()
+		if let t = task { receive(on: t) }
 		send(["type": "hello", "role": "client", "token": token])
 	}
 
@@ -104,10 +104,10 @@ final class BridgeClient: ObservableObject {
 	/// Foreground liveness check: ping a live socket; reconnect if dead or down.
 	func checkConnection() {
 		guard !userDisconnected else { return }
-		if state == .connected {
-			task?.sendPing { [weak self] error in
+		if state == .connected, let t = task {
+			t.sendPing { [weak self] error in
 				Task { @MainActor in
-					guard let self else { return }
+					guard let self, self.task === t else { return }
 					if error != nil { self.connect() }
 				}
 			}
@@ -166,6 +166,7 @@ final class BridgeClient: ObservableObject {
 		currentSessionID = id
 		discardPendingDelta()
 		chatItems = []
+		isRunning = false
 		histHasMore = false; histBefore = nil; histLoading = false
 		pendingHistory.removeAll()
 		send(["type": "open_session", "sessionID": id])
@@ -234,22 +235,24 @@ final class BridgeClient: ObservableObject {
 		task?.send(.string(str)) { _ in }
 	}
 
-	private func receive() {
-		task?.receive { [weak self] result in
+	private func receive(on t: URLSessionWebSocketTask) {
+		t.receive { [weak self] result in
 			Task { @MainActor in
-				guard let self else { return }
+				// Ignore callbacks from a superseded connection (reconnect race: an old
+				// task's late success/failure must not drive the new one).
+				guard let self, self.task === t else { return }
 				switch result {
 				case .failure:
 					self.scheduleReconnect()
 				case .success(let message):
 					if case .string(let text) = message { self.handle(text) }
-					self.receive()
+					self.receive(on: t)
 				}
 			}
 		}
 	}
 
-	private func handle(_ text: String) {
+	func handle(_ text: String) {
 		guard let data = text.data(using: .utf8),
 			  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
 			  let type = obj["type"] as? String else { return }
@@ -270,7 +273,18 @@ final class BridgeClient: ObservableObject {
 				sessions = (try? JSONDecoder().decode([SessionInfo].self, from: d ?? Data())) ?? []
 			}
 		case "error":
-			state = .failed(obj["error"] as? String ?? "error")
+			let msg = obj["error"] as? String ?? "error"
+			// Failed history request: release the pending entry, keep the chat.
+			if let reqId = obj["reqId"] as? String, pendingHistory.removeValue(forKey: reqId) != nil {
+				histLoading = false
+				break
+			}
+			if msg.contains("token") || msg.contains("unknown role") {
+				state = .failed(msg)
+			} else if let sid = obj["sessionID"] as? String, sid == currentSessionID {
+				chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✗ \(msg)"))
+				scrollTrigger += 1
+			}
 		case "history":
 			// Correlate by reqId so stale / foreign pages never clobber the view.
 			guard let reqId = obj["reqId"] as? String, let pending = pendingHistory.removeValue(forKey: reqId) else { break }
@@ -285,12 +299,14 @@ final class BridgeClient: ObservableObject {
 			histBefore = obj["before"] as? String
 			histLoading = false
 		case "thinking":
+			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
 			if let entryId = obj["entryId"] as? String,
 			   let idx = chatItems.firstIndex(where: { $0.entryId == entryId }) {
 				chatItems[idx].thinking = obj["thinking"] as? String ?? ""
 				chatItems[idx].thinkingTruncated = false
 			}
 		case "entry":
+			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
 			if let entryId = obj["entryId"] as? String,
 			   let entry = obj["entry"] as? [String: Any],
 			   let msg = entry["message"] as? [String: Any] {
@@ -306,8 +322,12 @@ final class BridgeClient: ObservableObject {
 				}
 			}
 		case "event":
+			// Drop events for sessions other than the open one (in-flight events
+			// from a previous session must not bleed into the current chat).
+			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
 			handleEvent(obj["event"] as? [String: Any] ?? [:])
 		case "status":
+			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
 			isRunning = (obj["status"] as? String) == "running"
 		default:
 			break

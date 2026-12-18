@@ -137,20 +137,27 @@ export default function (pi: ExtensionAPI) {
 
 	const connect = () => {
 		if (stopped) return;
+		if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
 		log("connect attempt →", url);
+		let sock: WebSocket;
 		try {
-			ws = new WebSocket(url);
+			sock = new WebSocket(url);
 		} catch (e) {
 			log("WS create failed:", String(e));
 			scheduleReconnect();
 			return;
 		}
-		ws.onopen = () => {
+		ws = sock;
+		// Handlers are bound to this exact socket: a stale socket's late events
+		// (e.g. the old WS closing after a reload reconnect) must be ignored.
+		sock.onopen = () => {
+			if (ws !== sock) return;
 			reconnectDelay = 1000;
 			log("WS open; registering", (meta as any)?.id);
 			register();
 		};
-		ws.onmessage = (ev) => {
+		sock.onmessage = (ev) => {
+			if (ws !== sock) return;
 			let msg: any;
 			try {
 				msg = JSON.parse(typeof ev.data === "string" ? ev.data : ev.data.toString());
@@ -159,10 +166,16 @@ export default function (pi: ExtensionAPI) {
 			}
 			handleDownstream(msg);
 		};
-		ws.onclose = () => { log("WS closed; reconnect in", reconnectDelay); scheduleReconnect(); };
-		ws.onerror = () => {
+		sock.onclose = () => {
+			if (ws !== sock) return;
+			ws = null;
+			log("WS closed; reconnect in", reconnectDelay);
+			scheduleReconnect();
+		};
+		sock.onerror = () => {
+			if (ws !== sock) return;
 			try {
-				ws?.close();
+				sock.close();
 			} catch {}
 		};
 	};

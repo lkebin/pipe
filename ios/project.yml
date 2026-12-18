@@ -31,6 +31,17 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: false
+  PipeChatTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [PipeChatTests]
+    dependencies:
+      - target: PipeChat
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cn.liukebin.pipechat.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.9"
   PipeChatUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -52,7 +63,16 @@ schemes:
     test:
       config: Debug
       targets:
+        - PipeChatTests
         - PipeChatUITests
+  PipeChatTests:
+    build:
+      targets:
+        PipeChatTests: all
+    test:
+      config: Debug
+      targets:
+        - PipeChatTests
   PipeChatUITests:
     build:
       targets:
