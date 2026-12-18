@@ -36,6 +36,39 @@ final class BridgeClient: ObservableObject {
 	private var reconnectTimer: Timer?
 	private var reconnectDelay: TimeInterval = 1
 	private var userDisconnected = false
+	// Coalesced streaming: buffer text_delta and publish at most every 50ms.
+	private var pendingDelta = ""
+	private var deltaFlushTask: Task<Void, Never>?
+
+	private func scheduleDeltaFlush() {
+		guard deltaFlushTask == nil else { return }
+		deltaFlushTask = Task { @MainActor [weak self] in
+			try? await Task.sleep(nanoseconds: 50_000_000)
+			guard !Task.isCancelled else { return }
+			self?.deltaFlushTask = nil
+			self?.flushDeltas()
+		}
+	}
+
+	private func flushDeltas() {
+		deltaFlushTask?.cancel()
+		deltaFlushTask = nil
+		guard !pendingDelta.isEmpty else { return }
+		let chunk = pendingDelta
+		pendingDelta = ""
+		if let last = chatItems.last, last.kind == .assistant, last.streaming {
+			chatItems[chatItems.count - 1].text += chunk
+		} else {
+			chatItems.append(ChatItem(id: UUID().uuidString, kind: .assistant, text: chunk, streaming: true))
+		}
+		scrollTrigger += 1
+	}
+
+	private func discardPendingDelta() {
+		deltaFlushTask?.cancel()
+		deltaFlushTask = nil
+		pendingDelta = ""
+	}
 
 	func connect() {
 		userDisconnected = false
@@ -122,6 +155,7 @@ final class BridgeClient: ObservableObject {
 
 	func openSession(_ id: String) {
 		currentSessionID = id
+		discardPendingDelta()
 		chatItems = []
 		histHasMore = false; histBefore = nil; histLoading = false
 		pendingHistory.removeAll()
@@ -146,6 +180,7 @@ final class BridgeClient: ObservableObject {
 	func closeSession() {
 		if let id = currentSessionID { send(["type": "close_session", "sessionID": id]) }
 		currentSessionID = nil
+		discardPendingDelta()
 		chatItems = []
 		pendingHistory.removeAll()
 		histLoading = false
@@ -235,7 +270,7 @@ final class BridgeClient: ObservableObject {
 			if let entries = obj["entries"] as? [[String: Any]] {
 				let items = entries.compactMap { ChatParser.fromEntry($0) }
 				if pending.mode == "prepend" { chatItems.insert(contentsOf: items, at: 0) }
-				else { chatItems = items; scrollTrigger += 1 }
+				else { discardPendingDelta(); chatItems = items; scrollTrigger += 1 }
 			}
 			histHasMore = obj["hasMore"] as? Bool ?? false
 			histBefore = obj["before"] as? String
@@ -281,6 +316,7 @@ final class BridgeClient: ObservableObject {
 				requestHistory(id, mode: "replace") // canonicalize live items
 			}
 		case "message_end":
+			flushDeltas() // ensure any buffered streamed text lands before the final message
 			if let msg = event["message"] as? [String: Any],
 			   let item = ChatParser.fromMessageEnd(msg) {
 				// Replace a streaming placeholder or append.
@@ -295,12 +331,8 @@ final class BridgeClient: ObservableObject {
 			if let ame = event["assistantMessageEvent"] as? [String: Any],
 			   ame["type"] as? String == "text_delta",
 			   let delta = ame["delta"] as? String {
-				if let last = chatItems.last, last.kind == .assistant, last.streaming {
-					chatItems[chatItems.count - 1].text += delta
-				} else {
-					chatItems.append(ChatItem(id: UUID().uuidString, kind: .assistant, text: delta, streaming: true))
-				}
-				scrollTrigger += 1
+				pendingDelta += delta
+				scheduleDeltaFlush()
 			}
 		case "tool_execution_end":
 			let name = event["toolName"] as? String ?? "tool"
