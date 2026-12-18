@@ -225,6 +225,15 @@ export default function (pi: ExtensionAPI) {
 					}
 				}
 				break;
+			case "followup":
+				if (typeof msg.message === "string") {
+					try {
+						void pi.sendUserMessage(msg.message, { deliverAs: "followUp" });
+					} catch (e) {
+						log("followUp failed:", String(e));
+					}
+				}
+				break;
 			case "abort": {
 				// abort() lives on the event context, not on ExtensionAPI.
 				try {

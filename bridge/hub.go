@@ -215,7 +215,7 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		}
 	case "close_session":
 		delete(h.subs[c], m.SessionID)
-	case "prompt", "steer", "abort", "compact", "name":
+	case "prompt", "steer", "followup", "abort", "compact", "name":
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			ext.sendMsg(&Message{Type: m.Type, SessionID: m.SessionID, Message: m.Message})
 		} else {

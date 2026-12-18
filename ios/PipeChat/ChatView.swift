@@ -239,6 +239,18 @@ struct ChatView: View {
 		!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 	}
 
+	/// Tap behaviour: send prompt when idle; steer when the agent is running.
+	private func primarySend() {
+		let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+		if text.hasPrefix("/") { submit(); return }
+		if client.isRunning {
+			guard !text.isEmpty else { return }
+			client.steer(text); input = ""
+		} else if !text.isEmpty {
+			submit()
+		}
+	}
+
 	private var inputBar: some View {
 		VStack(spacing: 6) {
 			if input.hasPrefix("/") { commandBar }
@@ -248,28 +260,37 @@ struct ChatView: View {
 					.font(.body)
 					.lineLimit(1...6)
 					.padding(.leading, 16)
-					.padding(.trailing, client.isRunning ? 92 : 52)
+					.padding(.trailing, 52)
 					.padding(.vertical, 10)
 					.frame(minHeight: 44, alignment: .bottom)
 					.accessibilityIdentifier("chatInput")
 					.onSubmit(submit)
-				HStack(spacing: 6) {
+				Button(action: primarySend) {
+					Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+				}
+				.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))
+				.disabled(!canSend && !client.isRunning)
+				.accessibilityIdentifier("sendButton")
+				.contextMenu {
 					if client.isRunning {
-						Button { client.steer(input); input = "" } label: {
-							Image(systemName: "arrow.turn.down.right.circle.fill").font(.system(size: 30))
+						let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+						if !text.isEmpty {
+							Button {
+								client.steer(text); input = ""
+							} label: {
+								Label("Steer", systemImage: "arrow.turn.down.right")
+							}
+							Button {
+								client.followUp(text); input = ""
+							} label: {
+								Label("Follow up", systemImage: "text.append")
+							}
 						}
-						.foregroundStyle(.secondary)
-						Button { client.abort() } label: {
-							Image(systemName: "stop.circle.fill").font(.system(size: 30))
+						Button(role: .destructive) {
+							client.abort()
+						} label: {
+							Label("Stop", systemImage: "stop.circle")
 						}
-						.foregroundStyle(.red)
-					} else {
-						Button(action: submit) {
-							Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
-						}
-						.foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
-						.disabled(!canSend)
-						.accessibilityIdentifier("sendButton")
 					}
 				}
 				.padding(.trailing, 8)

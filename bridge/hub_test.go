@@ -464,3 +464,14 @@ func TestExtensionStatusBroadcast(t *testing.T) {
 	}
 	t.Fatal("running status not propagated")
 }
+
+func TestFollowupForwarded(t *testing.T) {
+	env := newTestEnv(t)
+	ext := env.dialExtension(t, "s1")
+	client := env.dialClient(t)
+	client.send(map[string]any{"type": "followup", "sessionID": "s1", "message": "next task"})
+	req := ext.expect("followup")
+	if req["message"] != "next task" || req["sessionID"] != "s1" {
+		t.Fatalf("unexpected followup message: %v", req)
+	}
+}

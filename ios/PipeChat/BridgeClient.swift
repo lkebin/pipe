@@ -305,6 +305,12 @@ final class BridgeClient: ObservableObject {
 		send(["type": "steer", "sessionID": id, "message": text])
 	}
 
+	/// Queue a message to be processed after the current agent run finishes.
+	func followUp(_ text: String) {
+		guard let id = currentSessionID, !text.isEmpty else { return }
+		send(["type": "followup", "sessionID": id, "message": text])
+	}
+
 	func abort() {
 		guard let id = currentSessionID else { return }
 		send(["type": "abort", "sessionID": id])
