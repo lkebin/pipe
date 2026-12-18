@@ -288,6 +288,7 @@ function submit() {
     const cmd = (sp < 0 ? text : text.slice(0, sp)).toLowerCase();
     const rest = sp < 0 ? "" : text.slice(sp + 1);
     if (cmd === "/compact") send({ type: "compact", sessionID: currentSession, message: rest });
+    else if (cmd === "/name") send({ type: "name", sessionID: currentSession, message: rest });
     else if (cmd === "/abort") send({ type: "abort", sessionID: currentSession });
     else if (cmd === "/steer") send({ type: "steer", sessionID: currentSession, message: rest });
     $("input").value = "";

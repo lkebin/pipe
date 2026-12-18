@@ -214,6 +214,12 @@ export default function (pi: ExtensionAPI) {
 				}
 				break;
 			}
+			case "name": {
+				if (typeof msg.message !== "string") break;
+				log("set session name:", msg.message);
+				try { pi.setSessionName(msg.message); } catch (e) { log("setSessionName failed:", String(e)); }
+				break;
+			}
 		}
 	};
 
@@ -252,6 +258,12 @@ export default function (pi: ExtensionAPI) {
 			send({ type: "event", sessionID: (meta as any).id, event: clean });
 		});
 	}
+
+	pi.on("session_info_changed", async (event: any) => {
+		if (!meta) return;
+		(meta as any).name = event.name ?? undefined;
+		send({ type: "meta", sessionID: (meta as any).id, session: meta });
+	});
 
 	pi.on("session_shutdown" as any, async (_event: any) => {
 		const reason = _event?.reason;

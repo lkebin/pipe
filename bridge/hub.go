@@ -129,6 +129,14 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 			h.meta[c.sessionID] = meta
 			h.broadcastSessions()
 		}
+	case "meta":
+		if m.Session != nil {
+			if meta, ok := h.meta[c.sessionID]; ok {
+				meta.Name = m.Session.Name
+				h.meta[c.sessionID] = meta
+				h.broadcastSessions()
+			}
+		}
 	}
 }
 
@@ -171,7 +179,7 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		}
 	case "close_session":
 		delete(h.subs[c], m.SessionID)
-	case "prompt", "steer", "abort", "compact":
+	case "prompt", "steer", "abort", "compact", "name":
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			ext.sendMsg(&Message{Type: m.Type, SessionID: m.SessionID, Message: m.Message})
 		} else {

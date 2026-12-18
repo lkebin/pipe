@@ -118,7 +118,17 @@ struct ChatView: View {
 		}
 	}
 
-	private static let commands = ["/compact", "/abort", "/steer"]
+	private static let commands: [(cmd: String, hint: String)] = [
+		("/compact", "Summarize context"),
+		("/name", "Rename session"),
+		("/abort", "Stop current run"),
+		("/steer", "Redirect current run"),
+	]
+
+	private var filteredCommands: [(cmd: String, hint: String)] {
+		let q = input.lowercased()
+		return Self.commands.filter { q == "/" || $0.cmd.hasPrefix(q) }
+	}
 
 	private func submit() {
 		let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -129,6 +139,7 @@ struct ChatView: View {
 			let rest = parts.count > 1 ? String(parts[1]) : ""
 			switch cmd {
 			case "/compact": client.compact(rest)
+			case "/name": client.setName(rest)
 			case "/abort": client.abort()
 			case "/steer": client.steer(rest)
 			default: break
@@ -141,18 +152,22 @@ struct ChatView: View {
 	}
 
 	private var commandBar: some View {
-		ScrollView(.horizontal, showsIndicators: false) {
-			HStack(spacing: 8) {
-				ForEach(Self.commands.filter { $0.hasPrefix(input.lowercased()) || input == "/" }, id: \.self) { cmd in
-					Button(cmd) { input = cmd + " " }
-						.font(.caption.monospaced())
-						.padding(.horizontal, 10).padding(.vertical, 5)
-						.background(Color.accentColor.opacity(0.15), in: Capsule())
+		VStack(alignment: .leading, spacing: 0) {
+			ForEach(filteredCommands, id: \.cmd) { item in
+				Button { input = item.cmd + " " } label: {
+					HStack(spacing: 10) {
+						Text(item.cmd).font(.callout.monospaced())
+						Text(item.hint).font(.caption).foregroundStyle(.secondary)
+						Spacer()
+					}
+					.padding(.horizontal, 14).padding(.vertical, 9)
+					.contentShape(Rectangle())
 				}
+				.buttonStyle(.plain)
 			}
-			.padding(.horizontal, 12)
 		}
-		.frame(height: 30)
+		.padding(.vertical, 4)
+		.background(Color(.secondarySystemBackground))
 	}
 
 	private var inputBar: some View {

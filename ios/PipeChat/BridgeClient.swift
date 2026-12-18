@@ -87,6 +87,11 @@ final class BridgeClient: ObservableObject {
 		send(req)
 	}
 
+	func setName(_ name: String) {
+		guard let id = currentSessionID, !name.isEmpty else { return }
+		send(["type": "name", "sessionID": id, "message": name])
+	}
+
 	func steer(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
 		send(["type": "steer", "sessionID": id, "message": text])
