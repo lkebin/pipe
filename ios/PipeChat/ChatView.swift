@@ -5,33 +5,63 @@ struct ChatView: View {
 	let session: SessionInfo
 	@State private var input = ""
 	@State private var expanded: Set<String> = []
+	@State private var prependAnchor: String?
+
+	private struct TopOffsetKey: PreferenceKey {
+		static var defaultValue: CGFloat = 0
+		static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+	}
+
+	private func requestOlder() {
+		guard let anchor = client.chatItems.first?.id else { return }
+		if client.loadOlder() { prependAnchor = anchor }
+	}
 
 	var body: some View {
 		VStack(spacing: 0) {
-			ScrollView {
-				// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
-				// above the final bubble's measured height (half-clipped last message).
-				VStack(alignment: .leading, spacing: 10) {
-					if client.histHasMore {
-						HStack(spacing: 6) {
-							Spacer()
-							ProgressView().controlSize(.small)
-							Text("Loading older…").font(.caption).foregroundStyle(.secondary)
-							Spacer()
+			ScrollViewReader { proxy in
+				ScrollView {
+					// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
+					// above the final bubble's measured height (half-clipped last message).
+					VStack(alignment: .leading, spacing: 10) {
+						if client.histHasMore {
+							HStack(spacing: 6) {
+								Spacer()
+								ProgressView().controlSize(.small)
+								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
+								Spacer()
+							}
 						}
-						.onAppear { client.loadOlder() }
+						ForEach(client.chatItems) { item in
+							bubble(item).id(item.id)
+						}
 					}
-					ForEach(client.chatItems) { item in
-						bubble(item).id(item.id)
+					.padding(12)
+					.background(
+						GeometryReader { geo in
+							Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
+						}
+					)
+				}
+				.coordinateSpace(name: "chat")
+				.scrollDismissesKeyboard(.immediately)
+				// Layout anchored to the bottom: initial position is the latest message
+				// and content growth (streaming) stays pinned at the bottom.
+				.defaultScrollAnchor(.bottom)
+				.onPreferenceChange(TopOffsetKey.self) { minY in
+					// Near the top of the transcript → fetch the previous page.
+					if minY > -400 { requestOlder() }
+				}
+				.onChange(of: client.chatItems.count) { old, new in
+					// Keep the reading position when older messages are prepended.
+					guard new > old, let anchor = prependAnchor else { return }
+					prependAnchor = nil
+					if client.chatItems.contains(where: { $0.id == anchor }) {
+						proxy.scrollTo(anchor, anchor: .top)
 					}
 				}
-				.padding(12)
+				inputBar
 			}
-			.scrollDismissesKeyboard(.immediately)
-			// Layout anchored to the bottom: initial position is the latest message
-			// and content growth (streaming) stays pinned at the bottom.
-			.defaultScrollAnchor(.bottom)
-			inputBar
 		}
 		.navigationTitle("")
 		.navigationBarTitleDisplayMode(.inline)

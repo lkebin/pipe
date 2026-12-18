@@ -244,10 +244,12 @@ final class BridgeClient: ObservableObject {
 		send(req)
 	}
 
-	func loadOlder() {
-		guard let id = currentSessionID, histHasMore, !histLoading, let before = histBefore else { return }
+	@discardableResult
+	func loadOlder() -> Bool {
+		guard let id = currentSessionID, histHasMore, !histLoading, let before = histBefore else { return false }
 		histLoading = true
 		requestHistory(id, mode: "prepend", before: before)
+		return true
 	}
 
 	func closeSession() {
