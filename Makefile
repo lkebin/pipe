@@ -16,6 +16,7 @@ BUNDLE       := cn.liukebin.pipechat
 SIMULATOR    := iPhone 18 Pro
 DEST         := platform=iOS Simulator,name=$(SIMULATOR)
 DERIVED      := $(IOS_DIR)/build/DerivedData
+DEVICE_DD    := $(IOS_DIR)/build/device
 APP          := $(DERIVED)/Build/Products/Debug-iphonesimulator/$(SCHEME).app
 
 CONFIG       := $(HOME)/.pipe-bridge/config.json
@@ -23,7 +24,8 @@ PIPE_LOG     := $(HOME)/.pipe-bridge/pi-pipe.log
 
 .DEFAULT_GOAL := help
 .PHONY: help build build-bridge build-ios ios-project run-bridge \
-        install-ext uninstall-ext install-ios launch-ios run-ios test-ios token logs dev clean
+        install-ext uninstall-ext install-ios launch-ios run-ios test-ios token logs dev clean \
+        ios-device ios-release ios-install ios-adhoc
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -78,6 +80,37 @@ test-ios: ios-project ## Run PipeChat UI tests
 	cd $(IOS_DIR) && TEST_RUNNER_PIPE_BRIDGE_TOKEN=$$(python3 -c "import json;print(json.load(open('$(CONFIG)'))['token'])" 2>/dev/null) \
 		xcodebuild test -project $(SCHEME).xcodeproj -scheme $(SCHEME)UITests \
 		-destination '$(DEST)' -derivedDataPath build/DerivedData
+
+## —— iOS device (signing: Automatic, team 4J4Z45BTCZ, cf. passx) ——
+
+ios-device: ios-project ## Build for a generic physical iOS device (Debug)
+	cd $(IOS_DIR) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) \
+		-destination 'generic/platform=iOS' -derivedDataPath build/device build
+
+ios-release: ios-project ## Release build for physical device (-allowProvisioningUpdates)
+	@mkdir -p $(DEVICE_DD)
+	cd $(IOS_DIR) && xcodebuild -project $(SCHEME).xcodeproj -scheme $(SCHEME) -configuration Release \
+		-destination 'generic/platform=iOS' -allowProvisioningUpdates \
+		-derivedDataPath build/device build > build/device/build.log 2>&1 \
+		|| (grep -E "error:" build/device/build.log | head -20 >&2; echo "build failed, log: $(DEVICE_DD)/build.log" >&2; exit 1)
+	@echo "✓ Release built: $(DEVICE_DD)/Build/Products/Release-iphoneos/$(SCHEME).app"
+
+ios-install: ios-release ## Install Release build to a physical iPhone (DEVICE=<UDID> or picker)
+	@DEVICE="$(DEVICE)" bash tools/ios-install.sh
+
+ios-adhoc: ios-project ## Archive + Ad Hoc export (IPA) + install to device
+	@mkdir -p $(IOS_DIR)/build
+	cd $(IOS_DIR) && xcodebuild archive -project $(SCHEME).xcodeproj -scheme $(SCHEME) -configuration Release \
+		-archivePath build/$(SCHEME).xcarchive -destination 'generic/platform=iOS' \
+		-allowProvisioningUpdates -derivedDataPath build/device build > build/archive.log 2>&1 \
+		|| (grep -E "error:" build/archive.log | head -20 >&2; echo "archive failed: build/archive.log" >&2; exit 1)
+	cd $(IOS_DIR) && xcodebuild -exportArchive -archivePath build/$(SCHEME).xcarchive \
+		-exportOptionsPlist ../tools/adhoc-export.plist -exportPath build/adhoc \
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration > build/export.log 2>&1 \
+		|| (tail -20 build/export.log >&2; echo "export failed: build/export.log" >&2; exit 1)
+	@rm -rf $(IOS_DIR)/build/adhoc/unzip && mkdir -p $(IOS_DIR)/build/adhoc/unzip
+	@unzip -q $(IOS_DIR)/build/adhoc/$(SCHEME).ipa -d $(IOS_DIR)/build/adhoc/unzip
+	@DEVICE="$(DEVICE)" APP_PATH=$(IOS_DIR)/build/adhoc/unzip/Payload/$(SCHEME).app bash tools/ios-install.sh
 
 ## —— Utilities ——
 
