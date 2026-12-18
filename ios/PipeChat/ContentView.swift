@@ -23,7 +23,10 @@ struct ContentView: View {
 			}
 		}
 		.onChange(of: scenePhase) { _, phase in
-			if phase == .active { client.checkConnection() }
+			if phase == .active {
+				client.checkConnection()
+				if client.state != .connected { discovery.start() } // refresh Bonjour browse
+			}
 		}
 	}
 

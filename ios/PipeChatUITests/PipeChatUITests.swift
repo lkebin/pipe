@@ -86,4 +86,28 @@ final class PipeChatUITests: XCTestCase {
 		expectation(for: gone, evaluatedWith: app.keyboards)
 		waitForExpectations(timeout: 5)
 	}
+
+	func testRestartShowsDiscovery() throws {
+		let app = XCUIApplication()
+		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
+		app.launch()
+		let disconnect = app.buttons["Disconnect"]
+		XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
+		disconnect.tap()
+		XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
+		app.terminate()
+		sleep(1)
+
+		let app2 = XCUIApplication()
+		app2.launch()
+		XCTAssertTrue(app2.buttons["Connect"].waitForExistence(timeout: 10))
+		let discovered = app2.staticTexts.containing(NSPredicate(format: "label CONTAINS 'pipe-bridge on'")).firstMatch
+		XCTAssertTrue(discovered.waitForExistence(timeout: 15), "discovered bridge should appear after restart")
+		let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+		a.name = "restart-discovery"; a.lifetime = .keepAlways
+		add(a)
+		// Leave connected for subsequent tests.
+		app2.buttons["Connect"].tap()
+		XCTAssertTrue(app2.buttons["Disconnect"].waitForExistence(timeout: 10))
+	}
 }

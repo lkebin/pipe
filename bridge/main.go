@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/grandcat/zeroconf"
@@ -81,11 +82,28 @@ func main() {
 		if hostname == "" {
 			hostname = "pipe-bridge"
 		}
-		if server, err := zeroconf.Register("pipe-bridge on "+hostname, "_pipe-bridge._tcp", "local.", port, []string{"proto=1"}, nil); err == nil {
-			defer server.Shutdown()
-			log.Printf("Bonjour: advertising _pipe-bridge._tcp on port %d", port)
-		} else {
+		instance := "pipe-bridge on " + hostname
+		advertise := func() (*zeroconf.Server, error) {
+			return zeroconf.Register(instance, "_pipe-bridge._tcp", "local.", port, []string{"proto=1"}, nil)
+		}
+		server, err := advertise()
+		if err != nil {
 			log.Printf("Bonjour advertise failed: %v", err)
+		} else {
+			log.Printf("Bonjour: advertising _pipe-bridge._tcp on port %d", port)
+			// Re-announce periodically: registrations can silently die across
+			// sleep/wake or network changes, leaving the bridge undiscoverable.
+			go func() {
+				for range time.Tick(60 * time.Second) {
+					server.Shutdown()
+					ns, e := advertise()
+					if e != nil {
+						log.Printf("Bonjour re-advertise failed: %v", e)
+						continue
+					}
+					server = ns
+				}
+			}()
 		}
 	}
 
