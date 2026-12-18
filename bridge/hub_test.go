@@ -378,3 +378,76 @@ func TestOfflineSessionPrunedAfterGrace(t *testing.T) {
 	}
 	t.Fatal("offline session was not pruned after grace period")
 }
+
+// A connection that stops responding (no pong) is closed by the ping loop and
+// its session is cleaned up — half-open sockets (sleep/network loss) don't
+// linger as phantom sessions.
+func TestPingTimeoutRemovesDeadSession(t *testing.T) {
+	env := newTestEnv(t)
+	env.hub.mu.Lock()
+	env.hub.pingInterval = 80 * time.Millisecond
+	env.hub.pingTimeout = 120 * time.Millisecond
+	env.hub.offlineGrace = 100 * time.Millisecond
+	env.hub.mu.Unlock()
+
+	// "Dead" extension: registers then never reads (so coder/websocket never
+	// processes server pings / never pongs).
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	dead, _, err := websocket.Dial(ctx, env.url, nil)
+	if err != nil {
+		t.Fatalf("dial dead: %v", err)
+	}
+	defer dead.Close(websocket.StatusNormalClosure, "")
+	reg, _ := json.Marshal(map[string]any{
+		"type": "register", "role": "extension", "token": "tok",
+		"session": map[string]any{"id": "ghost"}, "status": "idle",
+	})
+	if err := dead.Write(ctx, websocket.MessageText, reg); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	// Observer client should see "ghost" appear, then disappear after ping
+	// timeout + offline grace.
+	observer := env.dialClient(t)
+	sawGhost := false
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		observer.send(map[string]any{"type": "list_sessions"})
+		m := observer.expect("sessions")
+		list, _ := m["sessions"].([]any)
+		has := false
+		for _, s := range list {
+			if s.(map[string]any)["id"] == "ghost" {
+				has = true
+			}
+		}
+		if has {
+			sawGhost = true
+		} else if sawGhost {
+			return // pruned after ping failure
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatalf("dead session not cleaned up (sawGhost=%v)", sawGhost)
+}
+
+// A healthy connection keeps answering pings (the test client reads, so the
+// websocket library auto-pongs) and is not disconnected.
+func TestPingKeepsHealthyConnection(t *testing.T) {
+	env := newTestEnv(t)
+	env.hub.mu.Lock()
+	env.hub.pingInterval = 40 * time.Millisecond
+	env.hub.pingTimeout = 100 * time.Millisecond
+	env.hub.mu.Unlock()
+
+	env.dialExtension(t, "alive")
+	client := env.dialClient(t)
+	time.Sleep(300 * time.Millisecond) // several ping rounds
+	client.send(map[string]any{"type": "list_sessions"})
+	m := client.expect("sessions")
+	list, _ := m["sessions"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["id"] != "alive" {
+		t.Fatalf("healthy session should survive pings, got %v", list)
+	}
+}

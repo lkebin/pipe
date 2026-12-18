@@ -18,12 +18,42 @@ type Conn struct {
 	role      string // "extension" | "client"
 	sessionID string // set for extension connections
 	closeOnce sync.Once
+	done      chan struct{}
 }
 
 func newConn(ws *websocket.Conn, hub *Hub) *Conn {
-	c := &Conn{ws: ws, send: make(chan []byte, 512), hub: hub}
+	c := &Conn{ws: ws, send: make(chan []byte, 512), hub: hub, done: make(chan struct{})}
+	interval, timeout := hub.pingConfig()
 	go c.writePump()
+	if interval > 0 {
+		go c.pingLoop(interval, timeout)
+	}
 	return c
+}
+
+// pingLoop periodically pings the peer; an unresponsive connection (half-open
+// socket after sleep/network loss, dead process) is closed so readPump exits
+// and the hub can clean up its registration/state.
+func (c *Conn) pingLoop(interval, timeout time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-c.done:
+			return
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			err := c.ws.Ping(ctx)
+			cancel()
+			if err != nil {
+				log.Printf("ping failed (%v), closing connection", err)
+				// CloseNow (no close handshake): the peer is unresponsive, a
+				// graceful Close would block waiting for its reply.
+				_ = c.ws.CloseNow()
+				return
+			}
+		}
+	}
 }
 
 func (c *Conn) writePump() {
@@ -71,5 +101,8 @@ func (c *Conn) sendMsg(m *Message) {
 }
 
 func (c *Conn) close() {
-	c.closeOnce.Do(func() { close(c.send) })
+	c.closeOnce.Do(func() {
+		close(c.done)
+		close(c.send)
+	})
 }

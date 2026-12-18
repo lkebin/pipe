@@ -22,6 +22,14 @@ type Hub struct {
 	pendingOrder []string                 // FIFO order of pending reqIds (legacy fallback)
 	seq          uint64                   // monotonic counter for server-assigned reqIds
 	offlineGrace time.Duration            // how long an offline session stays listed
+	pingInterval time.Duration            // websocket liveness probe interval (0 = disabled)
+	pingTimeout  time.Duration            // how long to wait for a pong
+}
+
+func (h *Hub) pingConfig() (interval, timeout time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.pingInterval, h.pingTimeout
 }
 
 type pendingHistory struct {
@@ -39,6 +47,8 @@ func newHub(token string) *Hub {
 		pending:      make(map[string]pendingHistory),
 		pendingOrder: nil,
 		offlineGrace: 8 * time.Second,
+		pingInterval: 20 * time.Second,
+		pingTimeout:  8 * time.Second,
 	}
 }
 
