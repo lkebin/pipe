@@ -121,16 +121,16 @@ struct ContentView: View {
 			}
 			ForEach(client.sessions) { s in
 				NavigationLink(value: s) {
-					VStack(alignment: .leading, spacing: 3) {
-						HStack {
+					HStack(spacing: 10) {
+						VStack(alignment: .leading, spacing: 3) {
 							Text(s.title).font(.headline).lineLimit(1)
-							Spacer()
-							Circle()
-								.fill(statusColor(s.status))
-								.frame(width: 10, height: 10)
-								.accessibilityLabel(s.status ?? "offline")
+							if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
 						}
-						if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+						Spacer(minLength: 0)
+						Circle()
+							.fill(statusColor(s.status))
+							.frame(width: 10, height: 10)
+							.accessibilityLabel(s.status ?? "offline")
 					}
 				}
 			}
