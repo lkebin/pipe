@@ -226,6 +226,23 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.bridges.count, before)
 	}
 
+	func testUpdateBridgeProfile() {
+		let saved = Keychain.loadBridges()
+		defer { Keychain.saveBridges(saved) }
+		let c = BridgeClient()
+		let p = c.addBridge(name: "old", host: "10.0.0.1", port: "7777", token: "t1")
+		var edited = p
+		edited.name = "new"; edited.host = "10.0.0.2"; edited.port = "8888"; edited.token = "t2"
+		c.updateBridge(edited)
+		let updated = c.bridges.first(where: { $0.id == p.id })
+		XCTAssertEqual(updated?.name, "new")
+		XCTAssertEqual(updated?.host, "10.0.0.2")
+		XCTAssertEqual(updated?.port, "8888")
+		XCTAssertEqual(updated?.token, "t2")
+		XCTAssertEqual(c.bridges.filter { $0.id == p.id }.count, 1, "update must not duplicate")
+		c.removeBridge(edited)
+	}
+
 	// MARK: - ChatParser
 
 	func testChatParserHistoryStubs() {

@@ -155,6 +155,13 @@ final class BridgeClient: ObservableObject {
 		return profile
 	}
 
+	func updateBridge(_ profile: BridgeProfile) {
+		guard let idx = bridges.firstIndex(where: { $0.id == profile.id }) else { return }
+		bridges[idx] = profile
+		Keychain.saveBridges(bridges)
+		if currentBridgeID == profile.id { disconnect() }
+	}
+
 	func removeBridge(_ bridge: BridgeProfile) {
 		bridges.removeAll { $0.id == bridge.id }
 		Keychain.saveBridges(bridges)

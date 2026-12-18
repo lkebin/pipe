@@ -199,7 +199,17 @@ export default function (pi: ExtensionAPI) {
 	const handleDownstream = (msg: any) => {
 		switch (msg.type) {
 			case "prompt":
-				if (typeof msg.message === "string") void pi.sendUserMessage(msg.message);
+				if (typeof msg.message === "string") {
+					// While the agent is already processing, a plain sendUserMessage throws;
+					// queue the message as a follow-up instead.
+					try {
+						const busy = running || (ctxRef && typeof ctxRef.isIdle === "function" && !ctxRef.isIdle());
+						if (busy) void pi.sendUserMessage(msg.message, { deliverAs: "followUp" });
+						else void pi.sendUserMessage(msg.message);
+					} catch (e) {
+						log("prompt failed:", String(e));
+					}
+				}
 				break;
 			case "steer":
 				if (typeof msg.message === "string") void pi.sendUserMessage(msg.message, { deliverAs: "steer" });

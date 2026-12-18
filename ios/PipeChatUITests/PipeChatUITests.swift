@@ -183,4 +183,45 @@ final class PipeChatUITests: XCTestCase {
 			}
 		}
 	}
+
+	func testEditBridge() throws {
+		let app = launchConnected()
+		waitSessions(app)
+		backToBridgeList(app)
+
+		// Add a bridge.
+		app.buttons["addBridge"].tap()
+		let hostField = app.textFields["Host"]
+		XCTAssertTrue(hostField.waitForExistence(timeout: 5))
+		hostField.tap(); hostField.typeText("10.9.9.5")
+		let tokenField = app.textFields["Token"]
+		tokenField.tap(); tokenField.typeText("tok-e")
+		app.buttons["Save"].firstMatch.tap()
+		XCTAssertTrue(app.staticTexts["10.9.9.5"].waitForExistence(timeout: 5))
+
+		// Swipe right on the row → Edit.
+		let cell = app.cells.containing(NSPredicate(format: "label CONTAINS '10.9.9.5'")).firstMatch
+		XCTAssertTrue(cell.waitForExistence(timeout: 5))
+		cell.swipeRight()
+		let edit = app.buttons["Edit"].firstMatch
+		XCTAssertTrue(edit.waitForExistence(timeout: 3), "Edit swipe action should appear")
+		edit.tap()
+
+		// Change host and save.
+		let editHost = app.textFields["Host"]
+		XCTAssertTrue(editHost.waitForExistence(timeout: 5))
+		XCTAssertTrue(app.navigationBars["Edit Bridge"].exists)
+		// Tap near the right edge so the cursor lands at the end, then clear.
+		editHost.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+		editHost.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "10.9.9.6")
+		app.buttons["Save"].firstMatch.tap()
+		XCTAssertTrue(app.staticTexts["10.9.9.6"].waitForExistence(timeout: 5), "edited host should show")
+		XCTAssertFalse(app.staticTexts["10.9.9.5"].exists, "old host should be replaced")
+
+		// Clean up.
+		let edited = app.cells.containing(NSPredicate(format: "label CONTAINS '10.9.9.6'")).firstMatch
+		edited.swipeLeft()
+		let del = app.buttons["Delete"].firstMatch
+		if del.waitForExistence(timeout: 2) { del.tap() }
+	}
 }

@@ -6,12 +6,24 @@ enum Route: Hashable {
 	case chat(SessionInfo)
 }
 
+/// Sheet being presented on the bridge list (add or edit).
+private enum BridgeSheet: Identifiable {
+	case add(name: String, host: String, port: String)
+	case edit(BridgeProfile)
+
+	var id: String {
+		switch self {
+		case .add(let name, let host, let port): return "add-\(name)-\(host)-\(port)"
+		case .edit(let b): return "edit-\(b.id.uuidString)"
+		}
+	}
+}
+
 struct ContentView: View {
 	@EnvironmentObject private var client: BridgeClient
 	@StateObject private var discovery = BridgeDiscovery()
 	@Environment(\.scenePhase) private var scenePhase
-	@State private var showAddBridge = false
-	@State private var addPrefill: (name: String, host: String, port: String) = ("", "", "7777")
+	@State private var bridgeSheet: BridgeSheet?
 	@State private var path: [Route] = []
 	@State private var didHandleEnv = false
 
@@ -37,9 +49,15 @@ struct ContentView: View {
 			// Leaving the bridge (back to the list) stops connection attempts.
 			if newPath.isEmpty { client.disconnect() }
 		}
-		.sheet(isPresented: $showAddBridge) {
-			BridgeEditView(name: addPrefill.name, host: addPrefill.host, port: addPrefill.port)
-				.environmentObject(client)
+		.sheet(item: $bridgeSheet) { sheet in
+			switch sheet {
+			case .add(let name, let host, let port):
+				BridgeEditView(name: name, host: host, port: port)
+					.environmentObject(client)
+			case .edit(let profile):
+				BridgeEditView(editing: profile)
+					.environmentObject(client)
+			}
 		}
 		.task {
 			// Dev / UI-test convenience: PIPE_BRIDGE_TOKEN opens that bridge directly.
@@ -74,9 +92,21 @@ struct ContentView: View {
 						}
 					}
 					.foregroundStyle(.primary)
-				}
-				.onDelete { offsets in
-					offsets.forEach { client.removeBridge(client.bridges[$0]) }
+					.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+						Button(role: .destructive) {
+							client.removeBridge(b)
+						} label: {
+							Label("Delete", systemImage: "trash")
+						}
+					}
+					.swipeActions(edge: .leading) {
+						Button {
+							bridgeSheet = .edit(b)
+						} label: {
+							Label("Edit", systemImage: "pencil")
+						}
+						.tint(.blue)
+					}
 				}
 			}
 
@@ -84,8 +114,7 @@ struct ContentView: View {
 				Section("Discovered on LAN") {
 					ForEach(discovery.services) { s in
 						Button {
-							addPrefill = (name: s.name, host: s.host, port: s.port)
-							showAddBridge = true
+							bridgeSheet = .add(name: s.name, host: s.host, port: s.port)
 						} label: {
 							VStack(alignment: .leading, spacing: 2) {
 								Text(s.name).font(.body)
@@ -101,8 +130,7 @@ struct ContentView: View {
 		.toolbar {
 			ToolbarItem(placement: .topBarTrailing) {
 				Button {
-					addPrefill = ("", "", "7777")
-					showAddBridge = true
+					bridgeSheet = .add(name: "", host: "", port: "7777")
 				} label: {
 					Image(systemName: "plus")
 				}
