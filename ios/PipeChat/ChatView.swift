@@ -25,6 +25,7 @@ struct ChatView: View {
 					}
 					.padding(12)
 				}
+				.scrollDismissesKeyboard(.immediately)
 				.defaultScrollAnchor(.bottom)
 				.onChange(of: client.scrollTrigger) { _, _ in
 					// Defer so the LazyVStack has realized the newly replaced items.

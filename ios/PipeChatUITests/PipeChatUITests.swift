@@ -44,4 +44,46 @@ final class PipeChatUITests: XCTestCase {
 		a.name = "discovery"; a.lifetime = .keepAlways
 		add(a)
 	}
+
+	func testManualDisconnectStaysDisconnected() throws {
+		let app = XCUIApplication()
+		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
+		app.launch()
+
+		let disconnect = app.buttons["Disconnect"]
+		XCTAssertTrue(disconnect.waitForExistence(timeout: 15))
+		disconnect.tap()
+		XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
+		app.terminate()
+
+		// Relaunch WITHOUT env token: saved credentials exist (Keychain), but the
+		// user manually disconnected — should NOT auto-connect.
+		let app2 = XCUIApplication()
+		app2.launch()
+		XCTAssertTrue(app2.buttons["Connect"].waitForExistence(timeout: 10), "should stay on connect form")
+		sleep(2)
+		XCTAssertFalse(app2.buttons["Disconnect"].exists, "must not auto-connect after manual disconnect")
+
+		// Tapping Connect clears the flag and connects.
+		app2.buttons["Connect"].tap()
+		XCTAssertTrue(app2.buttons["Disconnect"].waitForExistence(timeout: 10), "manual Connect should work")
+	}
+
+	func testScrollDismissesKeyboard() throws {
+		let app = XCUIApplication()
+		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
+		app.launch()
+		let cell = app.cells.firstMatch
+		XCTAssertTrue(cell.waitForExistence(timeout: 15))
+		cell.tap()
+		let input = app.textFields["chatInput"]
+		XCTAssertTrue(input.waitForExistence(timeout: 10))
+		input.tap()
+		XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+		// Swipe the message list down (scroll) → keyboard should dismiss.
+		app.swipeDown()
+		let gone = NSPredicate(format: "count == 0")
+		expectation(for: gone, evaluatedWith: app.keyboards)
+		waitForExpectations(timeout: 5)
+	}
 }

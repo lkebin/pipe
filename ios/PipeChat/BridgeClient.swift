@@ -36,6 +36,7 @@ final class BridgeClient: ObservableObject {
 	private var reconnectTimer: Timer?
 	private var reconnectDelay: TimeInterval = 1
 	private var userDisconnected = false
+	private static let manualDisconnectKey = "pipe.manualDisconnect"
 	// Coalesced streaming: buffer text_delta and publish at most every 50ms.
 	private var pendingDelta = ""
 	private var deltaFlushTask: Task<Void, Never>?
@@ -72,6 +73,7 @@ final class BridgeClient: ObservableObject {
 
 	func connect() {
 		userDisconnected = false
+		UserDefaults.standard.set(false, forKey: Self.manualDisconnectKey)
 		reconnectTimer?.invalidate(); reconnectTimer = nil
 		task?.cancel(with: .normalClosure, reason: nil)
 		state = .connecting
@@ -83,7 +85,9 @@ final class BridgeClient: ObservableObject {
 	}
 
 	func disconnect() {
+		// Persist so the next app launch does not auto-connect either.
 		userDisconnected = true
+		UserDefaults.standard.set(true, forKey: Self.manualDisconnectKey)
 		reconnectTimer?.invalidate(); reconnectTimer = nil
 		task?.cancel(with: .normalClosure, reason: nil)
 		task = nil
@@ -138,6 +142,11 @@ final class BridgeClient: ObservableObject {
 		}
 		if let c = Keychain.load() {
 			host = c.host; port = c.port; token = c.token
+			// Skip auto-connect if the user manually disconnected last time.
+			if UserDefaults.standard.bool(forKey: Self.manualDisconnectKey) {
+				userDisconnected = true
+				return
+			}
 			connect()
 		}
 	}
