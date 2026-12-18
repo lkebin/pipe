@@ -94,6 +94,32 @@ final class BridgeClient: ObservableObject {
 
 	func refresh() { send(["type": "list_sessions"]) }
 
+	/// Restore saved credentials and connect automatically (used at launch).
+	func autoConnect() {
+		if let envToken = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"], !envToken.isEmpty {
+			token = envToken
+			if let h = ProcessInfo.processInfo.environment["PIPE_BRIDGE_HOST"], !h.isEmpty { host = h }
+			if let p = ProcessInfo.processInfo.environment["PIPE_BRIDGE_PORT"], !p.isEmpty { port = p }
+			connect()
+			return
+		}
+		if let c = Keychain.load() {
+			host = c.host; port = c.port; token = c.token
+			connect()
+		}
+	}
+
+	/// Persist connection credentials after a successful handshake.
+	func saveCredentials() {
+		Keychain.save(.init(host: host, port: port, token: token))
+	}
+
+	func forgetCredentials() {
+		Keychain.delete()
+		host = "127.0.0.1"; port = "7777"; token = ""
+		disconnect()
+	}
+
 	func openSession(_ id: String) {
 		currentSessionID = id
 		chatItems = []
@@ -187,6 +213,7 @@ final class BridgeClient: ObservableObject {
 		case "hello_ack":
 			state = .connected
 			reconnectDelay = 1
+			saveCredentials()
 			refresh()
 			// Restore the open session after a reconnect.
 			if let id = currentSessionID {

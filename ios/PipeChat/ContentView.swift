@@ -29,6 +29,9 @@ struct ContentView: View {
 			}
 			Section {
 				Button("Connect") { client.connect() }
+				if !client.token.isEmpty {
+					Button("Forget saved credentials", role: .destructive) { client.forgetCredentials() }
+				}
 			} footer: {
 				if case .failed(let msg) = client.state {
 					Text(msg).foregroundStyle(.red)
