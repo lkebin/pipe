@@ -302,12 +302,15 @@ final class BridgeClient: ObservableObject {
 
 	func steer(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
+		// Show it right away at the bottom until pi delivers the real user message.
+		chatItems.append(ChatItem(id: "pending-\(UUID().uuidString)", kind: .user, text: text, pending: "steer"))
 		send(["type": "steer", "sessionID": id, "message": text])
 	}
 
 	/// Queue a message to be processed after the current agent run finishes.
 	func followUp(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
+		chatItems.append(ChatItem(id: "pending-\(UUID().uuidString)", kind: .user, text: text, pending: "followup"))
 		send(["type": "followup", "sessionID": id, "message": text])
 	}
 
@@ -387,7 +390,13 @@ final class BridgeClient: ObservableObject {
 			if let entries = obj["entries"] as? [[String: Any]] {
 				let items = entries.compactMap { ChatParser.fromEntry($0) }
 				if pending.mode == "prepend" { chatItems.insert(contentsOf: items, at: 0) }
-				else { discardPendingDelta(); chatItems = items }
+				else {
+					discardPendingDelta()
+					// Keep locally-shown queued messages (steer/followup) at the bottom
+					// until pi actually delivers them.
+					let queued = chatItems.filter { !$0.pending.isEmpty }
+					chatItems = items + queued
+				}
 			}
 			histHasMore = obj["hasMore"] as? Bool ?? false
 			histBefore = obj["before"] as? String
@@ -442,6 +451,15 @@ final class BridgeClient: ObservableObject {
 			flushDeltas() // ensure any buffered streamed text lands before the final message
 			if let msg = event["message"] as? [String: Any],
 			   let item = ChatParser.fromMessageEnd(msg) {
+				if item.kind == .user {
+					// A queued steer/followup message was delivered: replace its
+					// pending placeholder with the real transcript message.
+					if let idx = chatItems.firstIndex(where: { !$0.pending.isEmpty && $0.text == item.text }) {
+						chatItems.remove(at: idx)
+					} else if let idx = chatItems.firstIndex(where: { !$0.pending.isEmpty }) {
+						chatItems.remove(at: idx)
+					}
+				}
 				// Replace a streaming placeholder or append.
 				if item.kind == .assistant, let last = chatItems.last, last.streaming {
 					chatItems[chatItems.count - 1] = item

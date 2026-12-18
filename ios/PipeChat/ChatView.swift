@@ -6,6 +6,7 @@ struct ChatView: View {
 	@State private var input = ""
 	@State private var expanded: Set<String> = []
 	@State private var prependAnchor: String?
+	@State private var showSendMenu = false
 
 	private struct TopOffsetKey: PreferenceKey {
 		static var defaultValue: CGFloat = 0
@@ -18,54 +19,52 @@ struct ChatView: View {
 	}
 
 	var body: some View {
-		// Scroll content fills the screen; the input bar floats over it (iMessage style).
-		ZStack(alignment: .bottom) {
-			ScrollViewReader { proxy in
-				ScrollView {
-					// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
-					// above the final bubble's measured height (half-clipped last message).
-					VStack(alignment: .leading, spacing: 10) {
-						if client.histHasMore {
-							HStack(spacing: 6) {
-								Spacer()
-								ProgressView().controlSize(.small)
-								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
-								Spacer()
-							}
-						}
-						ForEach(client.chatItems) { item in
-							bubble(item).id(item.id)
+		// Scroll content fills the screen; the input bar floats over it (iMessage
+		// style). safeAreaInset keeps content clear of the bar automatically —
+		// including when the field grows to multiple lines.
+		ScrollViewReader { proxy in
+			ScrollView {
+				// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
+				// above the final bubble's measured height (half-clipped last message).
+				VStack(alignment: .leading, spacing: 10) {
+					if client.histHasMore {
+						HStack(spacing: 6) {
+							Spacer()
+							ProgressView().controlSize(.small)
+							Text("Loading older…").font(.caption).foregroundStyle(.secondary)
+							Spacer()
 						}
 					}
-					.padding(12)
-					// Room for the floating input bar so the last message can clear it.
-					.padding(.bottom, 76)
-					.background(
-						GeometryReader { geo in
-							Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
-						}
-					)
-				}
-				.coordinateSpace(name: "chat")
-				.scrollDismissesKeyboard(.immediately)
-				// Layout anchored to the bottom: initial position is the latest message
-				// and content growth (streaming) stays pinned at the bottom.
-				.defaultScrollAnchor(.bottom)
-				.onPreferenceChange(TopOffsetKey.self) { minY in
-					// Near the top of the transcript → fetch the previous page.
-					if minY > -400 { requestOlder() }
-				}
-				.onChange(of: client.chatItems.count) { old, new in
-					// Keep the reading position when older messages are prepended.
-					guard new > old, let anchor = prependAnchor else { return }
-					prependAnchor = nil
-					if client.chatItems.contains(where: { $0.id == anchor }) {
-						proxy.scrollTo(anchor, anchor: .top)
+					ForEach(client.chatItems) { item in
+						bubble(item).id(item.id)
 					}
+				}
+				.padding(12)
+				.background(
+					GeometryReader { geo in
+						Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
+					}
+				)
+			}
+			.coordinateSpace(name: "chat")
+			.scrollDismissesKeyboard(.immediately)
+			// Layout anchored to the bottom: initial position is the latest message
+			// and content growth (streaming) stays pinned at the bottom.
+			.defaultScrollAnchor(.bottom)
+			.onPreferenceChange(TopOffsetKey.self) { minY in
+				// Near the top of the transcript → fetch the previous page.
+				if minY > -400 { requestOlder() }
+			}
+			.onChange(of: client.chatItems.count) { old, new in
+				// Keep the reading position when older messages are prepended.
+				guard new > old, let anchor = prependAnchor else { return }
+				prependAnchor = nil
+				if client.chatItems.contains(where: { $0.id == anchor }) {
+					proxy.scrollTo(anchor, anchor: .top)
 				}
 			}
-			inputBar
 		}
+		.safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
 		.navigationTitle("")
 		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
@@ -88,9 +87,17 @@ struct ChatView: View {
 		case .user:
 			HStack {
 				Spacer(minLength: 40)
-				Text(item.text)
-					.padding(10)
-					.background(Color.accentColor.opacity(0.2), in: RoundedRectangle(cornerRadius: 12))
+				VStack(alignment: .trailing, spacing: 2) {
+					if !item.pending.isEmpty {
+						Text(item.pending == "steer" ? "Steer · queued" : "Follow up · queued")
+							.font(.caption2)
+							.foregroundStyle(.secondary)
+					}
+					Text(item.text)
+						.padding(10)
+						.background(Color.accentColor.opacity(item.pending.isEmpty ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 12))
+						.opacity(item.pending.isEmpty ? 1 : 0.75)
+				}
 			}
 		case .assistant:
 			VStack(alignment: .leading, spacing: 6) {
@@ -251,6 +258,43 @@ struct ChatView: View {
 		}
 	}
 
+	/// Anchored popover menu (keeps the keyboard up, unlike a system context menu).
+	private var sendMenu: some View {
+		let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+		return VStack(alignment: .leading, spacing: 0) {
+			if !text.isEmpty {
+				menuRow("Steer", systemImage: "arrow.turn.down.right") {
+					client.steer(text); input = ""
+				}
+				Divider()
+				menuRow("Follow up", systemImage: "text.append") {
+					client.followUp(text); input = ""
+				}
+				Divider()
+			}
+			menuRow("Stop", systemImage: "stop.circle", destructive: true) {
+				client.abort()
+			}
+		}
+		.frame(minWidth: 190)
+		.presentationCompactAdaptation(.popover)
+	}
+
+	private func menuRow(_ title: String, systemImage: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+		Button {
+			showSendMenu = false
+			action()
+		} label: {
+			Label(title, systemImage: systemImage)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(.horizontal, 16)
+				.padding(.vertical, 11)
+				.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.foregroundStyle(destructive ? Color.red : Color.primary)
+	}
+
 	private var inputBar: some View {
 		VStack(spacing: 6) {
 			if input.hasPrefix("/") { commandBar }
@@ -265,36 +309,32 @@ struct ChatView: View {
 					.frame(minHeight: 44, alignment: .bottom)
 					.accessibilityIdentifier("chatInput")
 					.onSubmit(submit)
-				Button(action: primarySend) {
-					Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
-				}
-				.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))
-				.disabled(!canSend && !client.isRunning)
-				.accessibilityIdentifier("sendButton")
-				.contextMenu {
-					if client.isRunning {
-						let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-						if !text.isEmpty {
-							Button {
-								client.steer(text); input = ""
-							} label: {
-								Label("Steer", systemImage: "arrow.turn.down.right")
+				Image(systemName: "arrow.up.circle.fill")
+					.font(.system(size: 30))
+					.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))
+					.contentShape(Rectangle())
+					// Long-press menu (running only); a plain tap sends immediately.
+					.gesture(
+						LongPressGesture(minimumDuration: 0.35)
+							.onEnded { _ in
+								guard client.isRunning else { return }
+								withAnimation(.easeInOut(duration: 0.15)) { showSendMenu.toggle() }
 							}
-							Button {
-								client.followUp(text); input = ""
-							} label: {
-								Label("Follow up", systemImage: "text.append")
-							}
-						}
-						Button(role: .destructive) {
-							client.abort()
-						} label: {
-							Label("Stop", systemImage: "stop.circle")
-						}
+							.exclusively(before: TapGesture().onEnded {
+								guard canSend || client.isRunning else { return }
+								showSendMenu = false
+								primarySend()
+							})
+					)
+					.accessibilityElement()
+					.accessibilityAddTraits(.isButton)
+					.accessibilityLabel("Send")
+					.accessibilityIdentifier("sendButton")
+					.popover(isPresented: $showSendMenu, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+						sendMenu
 					}
-				}
-				.padding(.trailing, 8)
-				.padding(.bottom, 6)
+					.padding(.trailing, 8)
+					.padding(.bottom, 6)
 			}
 			.liquidGlass(in: .rect(cornerRadius: 22))
 			.padding(.horizontal, 12)

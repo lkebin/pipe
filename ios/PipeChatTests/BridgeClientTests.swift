@@ -243,6 +243,39 @@ final class BridgeClientTests: XCTestCase {
 		c.removeBridge(edited)
 	}
 
+	// MARK: - Queued (steer / follow-up) bubbles
+
+	func testSteerShowsPendingBubbleUntilDelivered() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.steer("go left")
+		XCTAssertEqual(c.chatItems.last?.pending, "steer")
+		XCTAssertEqual(c.chatItems.last?.text, "go left")
+		// pi delivers the real user message → placeholder replaced by real message.
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "message_end",
+			"message": ["role": "user", "content": "go left"]]])
+		XCTAssertEqual(c.chatItems.filter { !$0.pending.isEmpty }.count, 0)
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.count, 1)
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.first?.text, "go left")
+	}
+
+	func testFollowUpPendingSurvivesHistoryReplace() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.followUp("later")
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "agent_settled", "aborted": false]])
+		guard let reqId = c.pendingHistory.first(where: { $0.value.mode == "replace" })?.key else {
+			XCTFail("no replace request"); return
+		}
+		send(c, ["type": "history", "sessionID": "s1", "reqId": reqId,
+		          "entries": [userEntry("e1", "old")], "hasMore": false])
+		XCTAssertEqual(c.chatItems.first?.text, "old")
+		XCTAssertEqual(c.chatItems.last?.pending, "followup")
+		XCTAssertEqual(c.chatItems.last?.text, "later")
+	}
+
 	// MARK: - ChatParser
 
 	func testChatParserHistoryStubs() {

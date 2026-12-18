@@ -16,6 +16,9 @@ struct ChatItem: Identifiable, Equatable {
 	var toolError: Bool = false
 	var toolTruncated: Bool = false
 	var streaming: Bool = false
+	/// Non-empty for a locally-shown queued message waiting for pi to consume it
+	/// ("steer" / "followup").
+	var pending: String = ""
 }
 
 /// Parses pi history entries and session events into ChatItems.
