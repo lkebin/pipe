@@ -1,52 +1,58 @@
 import Foundation
 import Security
 
-/// Minimal Keychain storage for the bridge connection credentials.
+/// A saved pipe-bridge endpoint.
+struct BridgeProfile: Identifiable, Codable, Hashable {
+	var id: UUID = UUID()
+	var name: String
+	var host: String
+	var port: String
+	var token: String
+
+	var displayName: String {
+		name.isEmpty ? host : name
+	}
+}
+
+/// Keychain storage for saved bridge profiles.
 enum Keychain {
 	private static let service = "cn.liukebin.pipechat"
-	private static let account = "bridge"
+	private static let account = "bridges"
 
-	struct Credentials: Codable {
-		var host: String
-		var port: String
-		var token: String
-	}
-
-	static func save(_ creds: Credentials) {
-		guard let data = try? JSONEncoder().encode(creds) else { return }
-		let query: [String: Any] = [
+	private static func query(_ account: String) -> [String: Any] {
+		[
 			kSecClass as String: kSecClassGenericPassword,
 			kSecAttrService as String: service,
 			kSecAttrAccount as String: account,
 		]
-		SecItemDelete(query as CFDictionary)
-		var add = query
+	}
+
+	private static func read(_ account: String) -> Data? {
+		var q = query(account)
+		q[kSecReturnData as String] = true
+		q[kSecMatchLimit as String] = kSecMatchLimitOne
+		var item: CFTypeRef?
+		guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess else { return nil }
+		return item as? Data
+	}
+
+	private static func write(_ account: String, _ data: Data) {
+		SecItemDelete(query(account) as CFDictionary)
+		var add = query(account)
 		add[kSecValueData as String] = data
 		add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
 		SecItemAdd(add as CFDictionary, nil)
 	}
 
-	static func load() -> Credentials? {
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: account,
-			kSecReturnData as String: true,
-			kSecMatchLimit as String: kSecMatchLimitOne,
-		]
-		var item: CFTypeRef?
-		guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-			  let data = item as? Data,
-			  let creds = try? JSONDecoder().decode(Credentials.self, from: data) else { return nil }
-		return creds
+	// MARK: - Bridge profiles
+
+	static func loadBridges() -> [BridgeProfile] {
+		guard let data = read(account) else { return [] }
+		return (try? JSONDecoder().decode([BridgeProfile].self, from: data)) ?? []
 	}
 
-	static func delete() {
-		let query: [String: Any] = [
-			kSecClass as String: kSecClassGenericPassword,
-			kSecAttrService as String: service,
-			kSecAttrAccount as String: account,
-		]
-		SecItemDelete(query as CFDictionary)
+	static func saveBridges(_ bridges: [BridgeProfile]) {
+		guard let data = try? JSONEncoder().encode(bridges) else { return }
+		write(account, data)
 	}
 }

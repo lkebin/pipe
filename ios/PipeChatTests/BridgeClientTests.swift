@@ -182,6 +182,20 @@ final class BridgeClientTests: XCTestCase {
 		}
 	}
 
+	// MARK: - Bridge profiles
+
+	func testAddAndRemoveBridgeProfile() {
+		let saved = Keychain.loadBridges()
+		defer { Keychain.saveBridges(saved) }
+		let c = BridgeClient()
+		let before = c.bridges.count
+		let p = c.addBridge(name: "", host: "192.168.1.9", port: "7777", token: "t")
+		XCTAssertEqual(c.bridges.count, before + 1)
+		XCTAssertEqual(p.displayName, "192.168.1.9")
+		c.removeBridge(p)
+		XCTAssertEqual(c.bridges.count, before)
+	}
+
 	// MARK: - ChatParser
 
 	func testChatParserHistoryStubs() {

@@ -4,6 +4,8 @@ struct ContentView: View {
 	@EnvironmentObject private var client: BridgeClient
 	@StateObject private var discovery = BridgeDiscovery()
 	@Environment(\.scenePhase) private var scenePhase
+	@State private var showAddBridge = false
+	@State private var addPrefill: (name: String, host: String, port: String) = ("", "", "7777")
 
 	var body: some View {
 		NavigationStack {
@@ -12,7 +14,7 @@ struct ContentView: View {
 				case .connected:
 					sessionList
 				default:
-					connectForm
+					bridgeList
 				}
 			}
 			// Destination registered at stack level so it survives root content
@@ -28,52 +30,77 @@ struct ContentView: View {
 				if client.state != .connected { discovery.start() } // refresh Bonjour browse
 			}
 		}
+		.sheet(isPresented: $showAddBridge) {
+			BridgeEditView(name: addPrefill.name, host: addPrefill.host, port: addPrefill.port)
+				.environmentObject(client)
+		}
 	}
 
-	private var connectForm: some View {
-		Form {
+	private var bridgeList: some View {
+		List {
+			Section("Bridges") {
+				if client.bridges.isEmpty {
+					Text("No bridges yet. Add one with + or pick a discovered bridge below.")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
+				ForEach(client.bridges) { b in
+					Button {
+						client.connect(to: b)
+					} label: {
+						HStack {
+							VStack(alignment: .leading, spacing: 2) {
+								Text(b.displayName).font(.body)
+								Text("\(b.host):\(b.port)").font(.caption).foregroundStyle(.secondary)
+							}
+							Spacer()
+							if client.currentBridgeID == b.id && client.state == .connecting {
+								ProgressView()
+							}
+						}
+					}
+					.foregroundStyle(.primary)
+				}
+				.onDelete { offsets in
+					offsets.forEach { client.removeBridge(client.bridges[$0]) }
+				}
+			}
+
 			if !discovery.services.isEmpty {
 				Section("Discovered on LAN") {
 					ForEach(discovery.services) { s in
 						Button {
-							client.host = s.host
-							client.port = s.port
+							addPrefill = (name: s.name, host: s.host, port: s.port)
+							showAddBridge = true
 						} label: {
-							HStack {
-								VStack(alignment: .leading, spacing: 2) {
-									Text(s.name).font(.body)
-									Text("\(s.host):\(s.port)").font(.caption).foregroundStyle(.secondary)
-								}
-								Spacer()
-								if client.host == s.host && client.port == s.port {
-									Image(systemName: "checkmark").foregroundStyle(.tint)
-								}
+							VStack(alignment: .leading, spacing: 2) {
+								Text(s.name).font(.body)
+								Text("\(s.host):\(s.port)").font(.caption).foregroundStyle(.secondary)
 							}
 						}
+						.foregroundStyle(.primary)
 					}
 				}
 			}
-			Section("pipe-bridge") {
-				TextField("Host", text: $client.host)
-					.textInputAutocapitalization(.never).autocorrectionDisabled()
-				TextField("Port", text: $client.port).keyboardType(.numberPad)
-				TextField("Token", text: $client.token)
-					.textInputAutocapitalization(.never).autocorrectionDisabled()
-			}
-			Section {
-				Button("Connect") { client.connect() }
-				if !client.token.isEmpty {
-					Button("Forget saved credentials", role: .destructive) { client.forgetCredentials() }
-				}
-			} footer: {
-				if case .failed(let msg) = client.state {
+
+			if case .failed(let msg) = client.state {
+				Section {
 					Text(msg).foregroundStyle(.red)
-				} else if client.state == .connecting {
-					Text("Connecting…")
 				}
 			}
 		}
 		.navigationTitle("Pipe")
+		.toolbar {
+			ToolbarItem(placement: .topBarTrailing) {
+				Button {
+					addPrefill = ("", "", "7777")
+					showAddBridge = true
+				} label: {
+					Image(systemName: "plus")
+				}
+				.accessibilityIdentifier("addBridge")
+			}
+		}
 		.task { discovery.start() }
 		.onDisappear { discovery.stop() }
 	}
