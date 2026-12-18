@@ -74,9 +74,9 @@ final class BridgeClient: ObservableObject {
 		send(["type": "abort", "sessionID": id])
 	}
 
-	func requestThinking(_ entryId: String) {
+	func requestEntry(_ entryId: String) {
 		guard let id = currentSessionID, !entryId.isEmpty else { return }
-		send(["type": "get_thinking", "sessionID": id, "entryId": entryId])
+		send(["type": "get_entry", "sessionID": id, "entryId": entryId])
 	}
 
 	private func send(_ obj: [String: Any]) {
@@ -125,6 +125,21 @@ final class BridgeClient: ObservableObject {
 				chatItems[idx].thinking = obj["thinking"] as? String ?? ""
 				chatItems[idx].thinkingTruncated = false
 			}
+		case "entry":
+			if let entryId = obj["entryId"] as? String,
+			   let entry = obj["entry"] as? [String: Any],
+			   let msg = entry["message"] as? [String: Any] {
+				let role = msg["role"] as? String
+				for i in chatItems.indices where chatItems[i].entryId == entryId {
+					if role == "assistant" {
+						chatItems[i].thinking = ChatParser.contentThinking(msg["content"])
+						chatItems[i].thinkingTruncated = false
+					} else if role == "toolResult" {
+						chatItems[i].toolResult = ChatParser.contentText(msg["content"])
+						chatItems[i].toolTruncated = false
+					}
+				}
+			}
 		case "event":
 			handleEvent(obj["event"] as? [String: Any] ?? [:])
 		case "status":
@@ -141,6 +156,9 @@ final class BridgeClient: ObservableObject {
 			isRunning = true
 		case "agent_settled", "agent_end":
 			isRunning = false
+			if type == "agent_settled", let id = currentSessionID {
+				send(["type": "get_history", "sessionID": id]) // canonicalize live items
+			}
 		case "message_end":
 			if let msg = event["message"] as? [String: Any],
 			   let item = ChatParser.fromMessageEnd(msg) {
@@ -163,10 +181,9 @@ final class BridgeClient: ObservableObject {
 			}
 		case "tool_execution_end":
 			let name = event["toolName"] as? String ?? "tool"
-			let result = (event["result"] as? String) ?? ""
 			let isErr = (event["isError"] as? Bool) ?? false
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .tool,
-									  toolName: name, toolResult: result, toolError: isErr))
+									  toolName: name, toolError: isErr, toolTruncated: true))
 		default:
 			break
 		}

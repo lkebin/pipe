@@ -42,7 +42,7 @@ struct ChatView: View {
 			VStack(alignment: .leading, spacing: 6) {
 				if item.thinkingTruncated {
 					Button {
-						client.requestThinking(item.entryId)
+						client.requestEntry(item.entryId)
 					} label: {
 						Label("Thinking (\(item.thinkingChars) chars)", systemImage: "brain")
 							.font(.caption)
@@ -63,17 +63,30 @@ struct ChatView: View {
 			}
 			.frame(maxWidth: .infinity, alignment: .leading)
 		case .tool:
-			DisclosureGroup {
-				Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
-					.font(.caption.monospaced())
-					.foregroundStyle(item.toolError ? .red : .secondary)
-			} label: {
-				Label(item.toolName, systemImage: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
-					.font(.caption)
-					.foregroundStyle(item.toolError ? .red : .primary)
+			if item.toolTruncated {
+				Button {
+					if !item.entryId.isEmpty { client.requestEntry(item.entryId) }
+				} label: {
+					Label(item.toolName, systemImage: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
+						.font(.caption)
+						.foregroundStyle(item.toolError ? .red : .primary)
+				}
+				.buttonStyle(.plain)
+				.padding(8)
+				.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+			} else {
+				DisclosureGroup {
+					Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
+						.font(.caption.monospaced())
+						.foregroundStyle(item.toolError ? .red : .secondary)
+				} label: {
+					Label(item.toolName, systemImage: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
+						.font(.caption)
+						.foregroundStyle(item.toolError ? .red : .primary)
+				}
+				.padding(8)
+				.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
 			}
-			.padding(8)
-			.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
 		}
 	}
 

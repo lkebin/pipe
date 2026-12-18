@@ -14,6 +14,7 @@ struct ChatItem: Identifiable, Equatable {
 	var toolArgs: String = ""
 	var toolResult: String = ""
 	var toolError: Bool = false
+	var toolTruncated: Bool = false
 	var streaming: Bool = false
 }
 
@@ -67,8 +68,13 @@ enum ChatParser {
 			if text.isEmpty && thinking.isEmpty && !stub.truncated { return nil }
 			return ChatItem(id: id, kind: .assistant, text: text, thinking: thinking,
 							thinkingTruncated: stub.truncated, thinkingChars: stub.chars, entryId: id)
+		case "toolResult":
+			return ChatItem(id: id, kind: .tool, entryId: id,
+							toolName: msg["toolName"] as? String ?? "tool",
+							toolError: msg["isError"] as? Bool ?? false,
+							toolTruncated: true)
 		default:
-			return nil // system / toolResult / custom rendered via events or skipped
+			return nil // system / custom skipped
 		}
 	}
 
@@ -82,8 +88,10 @@ enum ChatParser {
 		case "assistant":
 			let text = contentText(message["content"])
 			let thinking = contentThinking(message["content"])
-			if text.isEmpty && thinking.isEmpty { return nil }
-			return ChatItem(id: "asst-\(id)", kind: .assistant, text: text, thinking: thinking)
+			let stub = thinkingStub(message["content"])
+			if text.isEmpty && thinking.isEmpty && !stub.truncated { return nil }
+			return ChatItem(id: "asst-\(id)", kind: .assistant, text: text, thinking: thinking,
+							thinkingTruncated: stub.truncated, thinkingChars: stub.chars)
 		default:
 			return nil
 		}

@@ -65,25 +65,55 @@ export default function (pi: ExtensionAPI) {
 		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
 	};
 
-	// toolResult entries are execution detail the chat UI never renders; they
-	// dominate long sessions (file contents / command output). Drop them so the
-	// history payload stays small. Thinking blocks are replaced with a truncated
-	// stub (chars only); the client fetches full thinking on demand via get_thinking.
+	// Heavy content (thinking, tool calls/results) is truncated to stubs by
+	// default; clients fetch the full entry on demand via get_entry. Plain text
+	// (the actual conversation) is always kept.
+	const stubBlock = (b: any): any => {
+		if (b?.type === "thinking" && typeof b.thinking === "string" && b.thinking.length > 0) {
+			return { type: "thinking", truncated: true, chars: b.thinking.length };
+		}
+		if (b?.type === "toolCall") {
+			return { type: "toolCall", truncated: true, name: b.name, id: b.id };
+		}
+		return b;
+	};
+	const sanitizeContent = (content: any): any =>
+		Array.isArray(content) ? content.map(stubBlock) : content;
+
 	const clientHistory = (entries: unknown[]): unknown[] =>
-		entries
-			.filter((e: any) => e?.message?.role !== "toolResult" && e?.type !== "toolResult")
-			.map((e: any) => {
-				if (e?.message?.role === "assistant" && Array.isArray(e.message.content)) {
-					const content = e.message.content.map((b: any) => {
-						if (b?.type === "thinking" && typeof b.thinking === "string" && b.thinking.length > 0) {
-							return { type: "thinking", truncated: true, chars: b.thinking.length };
-						}
-						return b;
-					});
-					return { ...e, message: { ...e.message, content } };
-				}
-				return e;
-			});
+		entries.map((e: any) => {
+			const role = e?.message?.role;
+			if (role === "assistant" && Array.isArray(e.message.content)) {
+				return { ...e, message: { ...e.message, content: sanitizeContent(e.message.content) } };
+			}
+			if (role === "toolResult") {
+				const m = e.message;
+				return { ...e, message: { role: "toolResult", toolCallId: m.toolCallId, toolName: m.toolName, isError: m.isError, truncated: true } };
+			}
+			return e;
+		});
+
+	// Sanitize a live event so streaming carries no heavy thinking/tool content.
+	// Returns null for events that should be dropped entirely.
+	const sanitizeEvent = (event: any): any => {
+		if (!event || typeof event !== "object") return event;
+		switch (event.type) {
+			case "message_end":
+				return event.message ? { ...event, message: { ...event.message, content: sanitizeContent(event.message.content) } } : event;
+			case "message_update": {
+				const ame = event.assistantMessageEvent;
+				if (ame && ame.type !== "text_delta") return null; // drop thinking/tool deltas
+				return event;
+			}
+			case "tool_execution_update":
+				return null; // drop streaming tool output
+			case "tool_execution_end": {
+				return { type: event.type, toolName: event.toolName, toolCallId: event.toolCallId, isError: event.isError, truncated: true };
+			}
+			default:
+				return event;
+		}
+	};
 
 	const register = () => {
 		send({ type: "register", role: "extension", token, session: meta, history: clientHistory(history), status: "idle" });
@@ -147,18 +177,13 @@ export default function (pi: ExtensionAPI) {
 				send({ type: "history", sessionID: (meta as any).id, entries });
 				break;
 			}
-			case "get_thinking": {
+			case "get_entry": {
 				if (!sessionManager || !meta) break;
 				let entries: any[] = [];
 				try { entries = sessionManager.getBranch(); } catch { entries = []; }
-				const entry = entries.find((e) => e?.id === msg.entryId);
-				let thinking = "";
-				const content = entry?.message?.content;
-				if (Array.isArray(content)) {
-					thinking = content.filter((b: any) => b?.type === "thinking").map((b: any) => b.thinking).join("\n");
-				}
-				log("get_thinking", msg.entryId, "→", thinking.length, "chars");
-				send({ type: "thinking", sessionID: (meta as any).id, entryId: msg.entryId, thinking });
+				const entry = entries.find((e) => e?.id === msg.entryId) ?? null;
+				log("get_entry", msg.entryId, "→", entry ? "found" : "missing");
+				send({ type: "entry", sessionID: (meta as any).id, entryId: msg.entryId, entry });
 				break;
 			}
 		}
@@ -193,7 +218,9 @@ export default function (pi: ExtensionAPI) {
 	for (const name of FORWARDED_EVENTS) {
 		pi.on(name as any, async (event: unknown) => {
 			if (!meta) return;
-			send({ type: "event", sessionID: (meta as any).id, event });
+			const clean = sanitizeEvent(event);
+			if (clean === null) return;
+			send({ type: "event", sessionID: (meta as any).id, event: clean });
 		});
 	}
 

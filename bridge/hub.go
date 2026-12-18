@@ -106,6 +106,13 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 				cl.sendMsg(&Message{Type: "thinking", SessionID: c.sessionID, EntryID: m.EntryID, Thinking: m.Thinking})
 			}
 		}
+	case "entry":
+		// On-demand full entry (thinking / tool args / tool result), to subscribers.
+		for cl := range h.clients {
+			if h.subs[cl][c.sessionID] {
+				cl.sendMsg(&Message{Type: "entry", SessionID: c.sessionID, EntryID: m.EntryID, Entry: m.Entry})
+			}
+		}
 	case "status":
 		if meta, ok := h.meta[c.sessionID]; ok {
 			meta.Status = m.Status
@@ -145,6 +152,10 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 	case "get_thinking":
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			ext.sendMsg(&Message{Type: "get_thinking", SessionID: m.SessionID, EntryID: m.EntryID})
+		}
+	case "get_entry":
+		if ext, ok := h.extensions[m.SessionID]; ok {
+			ext.sendMsg(&Message{Type: "get_entry", SessionID: m.SessionID, EntryID: m.EntryID})
 		}
 	case "close_session":
 		delete(h.subs[c], m.SessionID)

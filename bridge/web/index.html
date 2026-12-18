@@ -66,7 +66,8 @@
 const $ = (id) => document.getElementById(id);
 let ws = null, currentSession = null, running = false, sessions = [];
 let streamEl = null;
-const thinkingPending = {}; // entryId -> placeholder element awaiting full thinking
+const entryEls = {};      // entryId -> {el, entry} for on-demand full re-render
+const entryLoading = {};  // entryId -> bool
 
 function setStatus(s) { $("status").textContent = s; }
 function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
@@ -86,7 +87,7 @@ function handle(m) {
     case "hello_ack": setStatus("connected"); send({ type: "list_sessions" }); break;
     case "sessions": sessions = m.sessions || []; renderSessions(); break;
     case "history": renderHistory(m.entries || []); break;
-    case "thinking": fillThinking(m.entryId, m.thinking || ""); break;
+    case "entry": fillEntry(m.entryId, m.entry); break;
     case "status": running = m.status === "running"; updateInputState(); break;
     case "event": handleEvent(m.event || {}); break;
     case "error": setStatus("error: " + m.error); break;
@@ -125,26 +126,83 @@ function contentThinking(content) {
   if (Array.isArray(content)) return content.filter(b => b.type === "thinking" && typeof b.thinking === "string").map(b => b.thinking).join("\n");
   return "";
 }
-function thinkingStubChars(content) {
-  if (Array.isArray(content)) { const b = content.find(b => b.type === "thinking" && b.truncated); if (b) return b.chars || 0; }
-  return 0;
+function resultText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.filter(b => b.type === "text").map(b => b.text).join("\n");
+  return JSON.stringify(content);
 }
 
 function renderHistory(entries) {
   $("messages").innerHTML = "";
+  for (const k in entryEls) delete entryEls[k];
   for (const e of entries) {
     if (e.type !== "message" || !e.message) continue;
-    const role = e.message.role;
-    if (role === "user") addBubble("user", contentText(e.message.content));
-    else if (role === "assistant") {
-      const t = contentText(e.message.content), th = contentThinking(e.message.content);
-      const stub = thinkingStubChars(e.message.content);
-      if (t || th || stub) addAssistant(t, th, e.id, stub);
-    }
+    renderEntry(e);
   }
   scrollBottom();
 }
-
+function renderEntry(e) {
+  const role = e.message.role;
+  if (role === "user") { addBubble("user", contentText(e.message.content)); return; }
+  if (role === "assistant") {
+    const div = document.createElement("div"); div.className = "msg assistant";
+    fillAssistant(div, e); $("messages").appendChild(div);
+    if (e.id) entryEls[e.id] = { el: div, entry: e };
+    scrollBottom(); return;
+  }
+  if (role === "toolResult") {
+    const div = document.createElement("div"); div.className = "msg tool" + (e.message.isError ? " error" : "");
+    fillToolResult(div, e); $("messages").appendChild(div);
+    if (e.id) entryEls[e.id] = { el: div, entry: e };
+    scrollBottom(); return;
+  }
+}
+function fillAssistant(div, e) {
+  div.innerHTML = "";
+  const content = e.message.content;
+  const blocks = Array.isArray(content) ? content : [];
+  const thFull = contentThinking(content);
+  const thStub = blocks.find(b => b.type === "thinking" && b.truncated);
+  if (thFull) { const d = document.createElement("div"); d.className = "thinking"; d.textContent = "💭 " + thFull; div.appendChild(d); }
+  else if (thStub) { div.appendChild(thinkingToggle(e.id, thStub.chars)); }
+  for (const b of blocks) if (b.type === "toolCall") div.appendChild(toolToggle(e.id, b.name, b.truncated));
+  const t = contentText(content);
+  if (t) { const d = document.createElement("div"); d.textContent = t; div.appendChild(d); }
+}
+function fillToolResult(div, e) {
+  div.innerHTML = "";
+  const m = e.message;
+  const name = document.createElement("div"); name.className = "tname" + (m.truncated ? " thinking-toggle" : "");
+  name.textContent = `🔧 ${m.toolName || "tool"}${m.truncated ? " ▸" : ""}`;
+  if (m.truncated) name.onclick = () => requestEntry(e.id);
+  div.appendChild(name);
+  if (!m.truncated) { const pre = document.createElement("pre"); pre.textContent = resultText(m.content) || "(no output)"; div.appendChild(pre); }
+}
+function thinkingToggle(entryId, chars) {
+  const d = document.createElement("div"); d.className = "thinking thinking-toggle";
+  d.textContent = `💭 Thinking${chars ? " (" + chars + " chars)" : ""} ▸`;
+  d.onclick = () => requestEntry(entryId);
+  return d;
+}
+function toolToggle(entryId, name, truncated) {
+  const d = document.createElement("div"); d.className = "tname" + (truncated ? " thinking-toggle" : "");
+  d.textContent = `🔧 ${name || "tool"}${truncated ? " ▸" : ""}`;
+  if (truncated) d.onclick = () => requestEntry(entryId);
+  return d;
+}
+function requestEntry(entryId) {
+  if (!entryId || entryLoading[entryId]) return;
+  entryLoading[entryId] = true;
+  send({ type: "get_entry", sessionID: currentSession, entryId });
+}
+function fillEntry(entryId, entry) {
+  delete entryLoading[entryId];
+  const rec = entryEls[entryId];
+  if (!rec || !entry || !entry.message) return;
+  rec.entry = entry;
+  if (entry.message.role === "assistant") fillAssistant(rec.el, entry);
+  else if (entry.message.role === "toolResult") fillToolResult(rec.el, entry);
+}
 function addBubble(kind, text) {
   const div = document.createElement("div");
   div.className = "msg " + kind;
@@ -153,55 +211,26 @@ function addBubble(kind, text) {
   scrollBottom();
   return div;
 }
-function addAssistant(text, thinking, entryId, stubChars) {
-  const div = document.createElement("div");
-  div.className = "msg assistant";
-  if (thinking) {
-    const th = document.createElement("div"); th.className = "thinking"; th.textContent = "💭 " + thinking; div.appendChild(th);
-  } else if (stubChars && entryId) {
-    const th = document.createElement("div"); th.className = "thinking thinking-toggle";
-    th.textContent = `💭 Thinking (${stubChars} chars) ▸`;
-    th.onclick = () => requestThinking(entryId, th);
-    div.appendChild(th);
-  }
-  const body = document.createElement("div"); body.textContent = text; div.appendChild(body);
-  $("messages").appendChild(div);
-  scrollBottom();
-  return div;
-}
-function requestThinking(entryId, el) {
-  if (thinkingPending[entryId]) return;
-  thinkingPending[entryId] = el;
-  el.textContent = "💭 Thinking … loading";
-  send({ type: "get_thinking", sessionID: currentSession, entryId });
-}
-function fillThinking(entryId, text) {
-  const el = thinkingPending[entryId];
-  if (!el) return;
-  delete thinkingPending[entryId];
-  el.className = "thinking";
-  el.textContent = "💭 " + text;
-  el.onclick = null;
-}
-function addTool(name, result, isError) {
-  const div = document.createElement("div");
-  div.className = "msg tool" + (isError ? " error" : "");
-  div.innerHTML = `<div class="tname">🔧 ${esc(name)}</div><pre>${esc(result || "(no output)")}</pre>`;
-  $("messages").appendChild(div);
-  scrollBottom();
-}
 
 function handleEvent(ev) {
   switch (ev.type) {
     case "agent_start": running = true; updateInputState(); break;
-    case "agent_end": case "agent_settled": running = false; updateInputState(); streamEl = null; break;
+    case "agent_settled":
+      running = false; updateInputState(); streamEl = null;
+      // Canonicalize live items into history entries (with ids) so on-demand works.
+      if (currentSession) send({ type: "get_history", sessionID: currentSession });
+      break;
     case "message_end": {
       const msg = ev.message || {};
       if (msg.role === "user") { if (!streamEl) addBubble("user", contentText(msg.content)); }
       else if (msg.role === "assistant") {
-        const t = contentText(msg.content), th = contentThinking(msg.content);
         if (streamEl) { streamEl.remove(); streamEl = null; }
-        if (t || th) addAssistant(t, th);
+        const div = document.createElement("div"); div.className = "msg assistant";
+        const blocks = Array.isArray(msg.content) ? msg.content : [];
+        if (blocks.find(b => b.type === "thinking")) { const d = document.createElement("div"); d.className = "thinking"; d.textContent = "💭 Thinking"; div.appendChild(d); }
+        for (const b of blocks) if (b.type === "toolCall") { const d = document.createElement("div"); d.className = "tname"; d.textContent = "🔧 " + (b.name || "tool"); div.appendChild(d); }
+        const t = contentText(msg.content); if (t) { const d = document.createElement("div"); d.textContent = t; div.appendChild(d); }
+        $("messages").appendChild(div); scrollBottom();
       }
       break;
     }
@@ -214,9 +243,12 @@ function handleEvent(ev) {
       }
       break;
     }
-    case "tool_execution_end":
-      addTool(ev.toolName || "tool", typeof ev.result === "string" ? ev.result : JSON.stringify(ev.result), ev.isError);
+    case "tool_execution_end": {
+      const div = document.createElement("div"); div.className = "msg tool" + (ev.isError ? " error" : "");
+      div.innerHTML = `<div class="tname">🔧 ${esc(ev.toolName || "tool")}</div>`;
+      $("messages").appendChild(div); scrollBottom();
       break;
+    }
   }
 }
 
