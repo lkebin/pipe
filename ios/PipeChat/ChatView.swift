@@ -18,7 +18,8 @@ struct ChatView: View {
 	}
 
 	var body: some View {
-		VStack(spacing: 0) {
+		// Scroll content fills the screen; the input bar floats over it (iMessage style).
+		ZStack(alignment: .bottom) {
 			ScrollViewReader { proxy in
 				ScrollView {
 					// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
@@ -37,6 +38,8 @@ struct ChatView: View {
 						}
 					}
 					.padding(12)
+					// Room for the floating input bar so the last message can clear it.
+					.padding(.bottom, 76)
 					.background(
 						GeometryReader { geo in
 							Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
@@ -60,8 +63,8 @@ struct ChatView: View {
 						proxy.scrollTo(anchor, anchor: .top)
 					}
 				}
-				inputBar
 			}
+			inputBar
 		}
 		.navigationTitle("")
 		.navigationBarTitleDisplayMode(.inline)
@@ -228,7 +231,8 @@ struct ChatView: View {
 			}
 		}
 		.padding(.vertical, 4)
-		.background(Color(.secondarySystemBackground))
+		.liquidGlass(in: .rect(cornerRadius: 16))
+		.padding(.horizontal, 12)
 	}
 
 	private var canSend: Bool {
