@@ -91,10 +91,11 @@ func main() {
 			log.Printf("Bonjour advertise failed: %v", err)
 		} else {
 			log.Printf("Bonjour: advertising _pipe-bridge._tcp on port %d", port)
-			// Re-announce periodically: registrations can silently die across
+			// Re-register periodically: registrations can silently die across
 			// sleep/wake or network changes, leaving the bridge undiscoverable.
+			// mDNS traffic is a few UDP packets per cycle — negligible cost.
 			go func() {
-				for range time.Tick(60 * time.Second) {
+				for range time.Tick(15 * time.Second) {
 					server.Shutdown()
 					ns, e := advertise()
 					if e != nil {

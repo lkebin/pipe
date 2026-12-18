@@ -17,6 +17,7 @@ final class BridgeDiscovery: NSObject, ObservableObject {
 	private var browser: NetServiceBrowser?
 	private var resolving: [NetService] = []
 	private var byName: [String: DiscoveredBridge] = [:]
+	private var removalTasks: [String: Task<Void, Never>] = [:]
 
 	func start() {
 		stop()
@@ -32,6 +33,8 @@ final class BridgeDiscovery: NSObject, ObservableObject {
 		resolving.forEach { $0.stop() }
 		resolving = []
 		byName = [:]
+		removalTasks.values.forEach { $0.cancel() }
+		removalTasks = [:]
 		services = []
 	}
 }
@@ -39,6 +42,9 @@ final class BridgeDiscovery: NSObject, ObservableObject {
 extension BridgeDiscovery: NetServiceBrowserDelegate, NetServiceDelegate {
 	nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
 		Task { @MainActor in
+			// Re-appeared (e.g. bridge re-registration): cancel pending removal.
+			self.removalTasks[service.name]?.cancel()
+			self.removalTasks[service.name] = nil
 			service.delegate = self
 			service.resolve(withTimeout: 3)
 			self.resolving.append(service)
@@ -48,8 +54,17 @@ extension BridgeDiscovery: NetServiceBrowserDelegate, NetServiceDelegate {
 	nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
 		let name = service.name
 		Task { @MainActor in
-			self.byName.removeValue(forKey: name)
-			self.publish()
+			guard self.byName[name] != nil else { return }
+			// The bridge re-registers every 15s (brief goodbye+announce). Delay the
+			// removal a few seconds so the list doesn't flicker.
+			self.removalTasks[name]?.cancel()
+			self.removalTasks[name] = Task { @MainActor in
+				try? await Task.sleep(nanoseconds: 3_000_000_000)
+				guard !Task.isCancelled else { return }
+				self.byName.removeValue(forKey: name)
+				self.removalTasks[name] = nil
+				self.publish()
+			}
 		}
 	}
 
