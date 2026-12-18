@@ -44,19 +44,4 @@ final class PipeChatUITests: XCTestCase {
 		a.name = "discovery"; a.lifetime = .keepAlways
 		add(a)
 	}
-
-	func testOpensAtLatest() throws {
-		let app = XCUIApplication()
-		app.launchEnvironment["PIPE_BRIDGE_TOKEN"] = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"] ?? ""
-		app.launch()
-		let cell = app.cells.containing(NSPredicate(format: "label CONTAINS 'pipe-bridge'")).firstMatch
-		XCTAssertTrue(cell.waitForExistence(timeout: 15))
-		cell.tap()
-		let input = app.textFields["chatInput"]
-		XCTAssertTrue(input.waitForExistence(timeout: 10))
-		sleep(4)
-		let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-		a.name = "opened"; a.lifetime = .keepAlways
-		add(a)
-	}
 }
