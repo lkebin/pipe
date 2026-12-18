@@ -168,14 +168,18 @@ struct ChatView: View {
 				toggleRow(item, needsLoad: item.toolTruncated)
 			} label: {
 				HStack(spacing: 6) {
-					Image(systemName: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
+					if item.toolRunning {
+						ProgressView().controlSize(.mini)
+					} else {
+						Image(systemName: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
+					}
 					Text(item.toolName)
 					Spacer(minLength: 0)
 					Image(systemName: "chevron.right")
 						.rotationEffect(.degrees(isOpen ? 90 : 0))
 				}
 				.font(.caption)
-				.foregroundStyle(item.toolError ? .red : .primary)
+				.foregroundStyle(item.toolRunning ? Color.secondary : (item.toolError ? Color.red : Color.primary))
 				.contentShape(Rectangle())
 			}
 			.buttonStyle(.plain)

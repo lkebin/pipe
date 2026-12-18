@@ -480,19 +480,63 @@ final class BridgeClient: ObservableObject {
 				pendingDelta += delta
 				scheduleDeltaFlush()
 			}
+		case "tool_execution_start":
+			let name = event["toolName"] as? String ?? "tool"
+			let callId = event["toolCallId"] as? String ?? ""
+			if callId.isEmpty || !chatItems.contains(where: { $0.toolCallId == callId && $0.kind == .tool }) {
+				chatItems.append(ChatItem(id: "tool-\(callId.isEmpty ? UUID().uuidString : callId)", kind: .tool,
+										  toolName: name, toolTruncated: true,
+										  toolCallId: callId, toolRunning: true))
+			}
 		case "tool_execution_end":
 			let name = event["toolName"] as? String ?? "tool"
 			let isErr = (event["isError"] as? Bool) ?? false
-			chatItems.append(ChatItem(id: UUID().uuidString, kind: .tool,
-									  toolName: name, toolError: isErr, toolTruncated: true))
+			let callId = event["toolCallId"] as? String ?? ""
+			if !callId.isEmpty, let idx = chatItems.lastIndex(where: { $0.kind == .tool && $0.toolCallId == callId }) {
+				chatItems[idx].toolRunning = false
+				chatItems[idx].toolError = isErr
+				chatItems[idx].toolTruncated = true
+			} else {
+				chatItems.append(ChatItem(id: UUID().uuidString, kind: .tool,
+										  toolName: name, toolError: isErr, toolTruncated: true,
+										  toolCallId: callId))
+			}
+		case "input":
+			// A steer / follow-up queued from the desktop TUI or another client.
+			guard let text = event["text"] as? String, !text.isEmpty else { break }
+			let behavior = event["streamingBehavior"] as? String
+			let label: String
+			if behavior == "steer" { label = "steer" }
+			else if behavior == "followUp" { label = "followup" }
+			else { break }
+			if !chatItems.contains(where: { !$0.pending.isEmpty && $0.text == text }) {
+				chatItems.append(ChatItem(id: "pending-\(UUID().uuidString)", kind: .user, text: text, pending: label))
+			}
+		case "session_tree":
+			if let id = currentSessionID {
+				requestHistory(id, mode: "replace") // branch navigated (/tree) → reload
+			}
+		case "session_before_compact":
+			if !chatItems.contains(where: { $0.id == "compacting" }) {
+				chatItems.append(ChatItem(id: "compacting", kind: .notice, text: "Compacting…"))
+			}
 		case "session_compact":
+			chatItems.removeAll { $0.id == "compacting" }
 			let reason = event["reason"] as? String ?? ""
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✓ Compacted (\(reason))"))
 		case "session_compact_failed":
+			chatItems.removeAll { $0.id == "compacting" }
 			let aborted = event["aborted"] as? Bool ?? false
 			let err = event["errorMessage"] as? String ?? ""
 			let msg = aborted ? "Compact cancelled" : "Compact failed: \(err)"
 			chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✗ \(msg)"))
+		case "ui_prompt_start":
+			let title = (event["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+				?? (event["kind"] as? String) ?? "prompt"
+			chatItems.removeAll { $0.id == "ui-prompt" }
+			chatItems.append(ChatItem(id: "ui-prompt", kind: .notice, text: "Waiting for desktop input · \(title)"))
+		case "ui_prompt_end":
+			chatItems.removeAll { $0.id == "ui-prompt" }
 		default:
 			break
 		}

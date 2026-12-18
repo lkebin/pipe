@@ -168,6 +168,15 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		if m.Session != nil {
 			if meta, ok := h.meta[c.sessionID]; ok {
 				meta.Name = m.Session.Name
+				if m.Session.Cwd != "" {
+					meta.Cwd = m.Session.Cwd
+				}
+				if m.Session.Model != "" {
+					meta.Model = m.Session.Model
+				}
+				if m.Session.SessionFile != "" {
+					meta.SessionFile = m.Session.SessionFile
+				}
 				h.meta[c.sessionID] = meta
 				h.broadcastSessions()
 			}

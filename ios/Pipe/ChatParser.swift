@@ -15,6 +15,9 @@ struct ChatItem: Identifiable, Equatable {
 	var toolResult: String = ""
 	var toolError: Bool = false
 	var toolTruncated: Bool = false
+	/// Non-empty for a tool row shown while the tool is still executing.
+	var toolCallId: String = ""
+	var toolRunning: Bool = false
 	var streaming: Bool = false
 	/// Non-empty for a locally-shown queued message waiting for pi to consume it
 	/// ("steer" / "followup").
@@ -75,7 +78,8 @@ enum ChatParser {
 			return ChatItem(id: id, kind: .tool, entryId: id,
 							toolName: msg["toolName"] as? String ?? "tool",
 							toolError: msg["isError"] as? Bool ?? false,
-							toolTruncated: true)
+							toolTruncated: true,
+							toolCallId: msg["toolCallId"] as? String ?? "")
 		default:
 			return nil // system / custom skipped
 		}

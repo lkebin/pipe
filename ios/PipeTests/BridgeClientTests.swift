@@ -289,6 +289,71 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.chatItems.filter { !$0.pending.isEmpty }.count, 0)
 	}
 
+	// MARK: - Tool / input / tree / ui prompt events
+
+	func testToolExecutionStartShowsRunningThenEndUpdatesRow() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "tool_execution_start", "toolName": "bash", "toolCallId": "call-1"]])
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .tool }.count, 1)
+		XCTAssertEqual(c.chatItems.last?.toolName, "bash")
+		XCTAssertEqual(c.chatItems.last?.toolRunning, true)
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "tool_execution_end", "toolName": "bash", "toolCallId": "call-1", "isError": true]])
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .tool }.count, 1, "end must update the running row, not append")
+		XCTAssertEqual(c.chatItems.last?.toolRunning, false)
+		XCTAssertEqual(c.chatItems.last?.toolError, true)
+	}
+
+	func testDesktopSteerInputShowsPendingThenMessageEndReplaces() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "input", "text": "turn left", "streamingBehavior": "steer", "source": "interactive"]])
+		XCTAssertEqual(c.chatItems.last?.pending, "steer")
+		XCTAssertEqual(c.chatItems.last?.text, "turn left")
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "message_end", "message": ["role": "user", "content": "turn left"]]])
+		XCTAssertEqual(c.chatItems.filter { !$0.pending.isEmpty }.count, 0)
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.count, 1)
+	}
+
+	func testDesktopFollowUpInputShowsPending() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "input", "text": "then test", "streamingBehavior": "followUp", "source": "interactive"]])
+		XCTAssertEqual(c.chatItems.last?.pending, "followup")
+	}
+
+	func testSessionTreeRefreshesHistory() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [userEntry("e1", "before")])
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "session_tree", "newLeafId": "e9"]])
+		replyHistory(c, session: "s1", entries: [userEntry("e2", "other branch")])
+		XCTAssertEqual(c.chatItems.map(\.text), ["other branch"])
+	}
+
+	func testCompactNoticeAndUiPromptNotice() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "session_before_compact", "reason": "manual"]])
+		XCTAssertEqual(c.chatItems.last?.text, "Compacting…")
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "session_compact", "reason": "manual"]])
+		XCTAssertFalse(c.chatItems.contains { $0.id == "compacting" })
+		XCTAssertEqual(c.chatItems.last?.text, "✓ Compacted (manual)")
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "ui_prompt_start", "kind": "confirm", "title": "Allow bash?"]])
+		XCTAssertTrue(c.chatItems.contains { $0.id == "ui-prompt" && $0.text.contains("Allow bash?") })
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "ui_prompt_end", "kind": "confirm"]])
+		XCTAssertFalse(c.chatItems.contains { $0.id == "ui-prompt" })
+	}
+
 	// MARK: - ChatParser
 
 	func testChatParserHistoryStubs() {

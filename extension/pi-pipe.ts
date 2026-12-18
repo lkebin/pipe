@@ -37,12 +37,17 @@ function readBridgeConfig(): { token?: string; url?: string } {
 const FORWARDED_EVENTS = [
 	"message_update",
 	"message_end",
+	"tool_execution_start",
 	"tool_execution_end",
 	"agent_start",
 	"agent_end",
 	"agent_settled",
+	"session_tree",
+	"session_before_compact",
 	"session_compact",
 	"session_compact_failed",
+	"ui_prompt_start",
+	"ui_prompt_end",
 ] as const;
 
 export default function (pi: ExtensionAPI) {
@@ -76,6 +81,10 @@ export default function (pi: ExtensionAPI) {
 		if (b?.type === "toolCall") {
 			return { type: "toolCall", truncated: true, name: b.name, id: b.id };
 		}
+		if (b?.type === "image") {
+			// Image blocks carry base64 data; clients only render text.
+			return { type: "image", truncated: true };
+		}
 		return b;
 	};
 	const sanitizeContent = (content: any): any =>
@@ -84,7 +93,7 @@ export default function (pi: ExtensionAPI) {
 	const clientHistory = (entries: unknown[]): unknown[] =>
 		entries.map((e: any) => {
 			const role = e?.message?.role;
-			if (role === "assistant" && Array.isArray(e.message.content)) {
+			if ((role === "assistant" || role === "user") && Array.isArray(e.message.content)) {
 				return { ...e, message: { ...e.message, content: sanitizeContent(e.message.content) } };
 			}
 			if (role === "toolResult") {
@@ -102,6 +111,8 @@ export default function (pi: ExtensionAPI) {
 			case "message_end": {
 				const m = event.message;
 				if (!m) return null;
+				// Only conversation roles matter; system/custom messages can be huge.
+				if (m.role !== "user" && m.role !== "assistant" && m.role !== "toolResult") return null;
 				if (m.role === "toolResult") {
 					// Tool results can include images / huge output; only the stub is needed.
 					return { type: "message_end", message: { role: "toolResult", toolCallId: m.toolCallId, toolName: m.toolName, isError: m.isError, truncated: true } };
@@ -113,6 +124,8 @@ export default function (pi: ExtensionAPI) {
 				if (!ame || ame.type !== "text_delta") return null; // drop thinking/tool deltas
 				return { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ame.delta } };
 			}
+			case "tool_execution_start":
+				return { type: "tool_execution_start", toolName: event.toolName, toolCallId: event.toolCallId };
 			case "tool_execution_end": {
 				return { type: event.type, toolName: event.toolName, toolCallId: event.toolCallId, isError: event.isError, truncated: true };
 			}
@@ -122,6 +135,13 @@ export default function (pi: ExtensionAPI) {
 				return { type: "agent_end" };
 			case "agent_settled":
 				return { type: "agent_settled", aborted: !!event.aborted };
+			case "session_tree":
+				return { type: "session_tree", newLeafId: event.newLeafId ?? null, oldLeafId: event.oldLeafId ?? null };
+			case "session_before_compact":
+				return { type: "session_before_compact", reason: event.reason };
+			case "ui_prompt_start":
+			case "ui_prompt_end":
+				return { type: event.type, kind: event.kind, title: event.title };
 			case "session_compact":
 				return { type: event.type, reason: event.reason };
 			case "session_compact_failed":
@@ -300,6 +320,7 @@ export default function (pi: ExtensionAPI) {
 				id: sm.getSessionId(),
 				name: sm.getSessionName() ?? undefined,
 				cwd: sm.getCwd(),
+				model: (ctx as any).model?.id ?? undefined,
 				sessionFile: sm.getSessionFile() ?? undefined,
 			};
 			try {
@@ -334,6 +355,27 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_info_changed", async (event: any) => {
 		if (!meta) return;
 		(meta as any).name = event.name ?? undefined;
+		send({ type: "meta", sessionID: (meta as any).id, session: meta });
+	});
+
+	// Input submitted from the desktop TUI / RPC while a run is streaming: a
+	// queued steer or follow-up. pi's queue_update is not exposed to extensions,
+	// so this is how remote clients learn about queue additions typed elsewhere.
+	// Our own sendUserMessage calls arrive with source "extension" → ignore.
+	pi.on("input", async (event: any) => {
+		if (!meta) return;
+		if (!event || event.source === "extension") return;
+		const behavior = event.streamingBehavior;
+		if (behavior !== "steer" && behavior !== "followUp") return;
+		if (typeof event.text !== "string" || event.text.length === 0) return;
+		send({ type: "event", sessionID: (meta as any).id, event: { type: "input", text: event.text, streamingBehavior: behavior, source: event.source } });
+	});
+
+	pi.on("model_select", async (event: any) => {
+		if (!meta) return;
+		const modelId = event?.model?.id;
+		if (!modelId || (meta as any).model === modelId) return;
+		(meta as any).model = modelId;
 		send({ type: "meta", sessionID: (meta as any).id, session: meta });
 	});
 
