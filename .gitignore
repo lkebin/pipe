@@ -4,5 +4,5 @@
 *.xcodeproj
 xcuserdata/
 DerivedData/
-Packages/MuxCore/.build/
-Packages/MuxCore/.swiftpm/build/
+bridge/pipe-bridge
+ios/build/
