@@ -79,6 +79,28 @@ export default function (pi: ExtensionAPI) {
 		const pad = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
 		return Math.max(0, Math.floor((data.length * 3) / 4) - pad);
 	};
+	const shortPath = (p: string): string => {
+		const home = process.env.HOME || homedir();
+		return p.startsWith(home) ? "~" + p.slice(home.length) : p;
+	};
+	const oneLine = (v: string, max = 90): string => {
+		const first = v.split("\n")[0].trim();
+		return first.length > max ? first.slice(0, max - 1) + "…" : first;
+	};
+	// Compact one-line argument preview so clients can show "read ~/x.png"
+	// like the desktop TUI instead of a bare tool name.
+	const summarizeArgs = (toolName: string, args: any): string => {
+		if (!args || typeof args !== "object") return "";
+		const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+		if (str("path")) return oneLine(shortPath(str("path")));
+		if (str("command")) return oneLine(str("command"));
+		if (str("pattern")) return oneLine(str("pattern") + (str("path") ? " · " + shortPath(str("path")) : ""));
+		if (str("url")) return oneLine(str("url"));
+		for (const v of Object.values(args)) {
+			if (typeof v === "string" && v) return oneLine(shortPath(v));
+		}
+		return "";
+	};
 	const stubBlock = (b: any): any => {
 		if (b?.type === "thinking" && typeof b.thinking === "string" && b.thinking.length > 0) {
 			return { type: "thinking", truncated: true, chars: b.thinking.length };
@@ -101,7 +123,7 @@ export default function (pi: ExtensionAPI) {
 	const sanitizeContent = (content: any): any =>
 		Array.isArray(content) ? content.map(stubBlock) : content;
 
-	const clientHistory = (entries: unknown[]): unknown[] =>
+	const clientHistory = (entries: unknown[], summaries?: Map<string, string>): unknown[] =>
 		entries.map((e: any) => {
 			const role = e?.message?.role;
 			if ((role === "assistant" || role === "user") && Array.isArray(e.message.content)) {
@@ -109,7 +131,15 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (role === "toolResult") {
 				const m = e.message;
-				return { ...e, message: { role: "toolResult", toolCallId: m.toolCallId, toolName: m.toolName, isError: m.isError, truncated: true } };
+				const summary = summaries?.get(m.toolCallId);
+				return { ...e, message: {
+					role: "toolResult",
+					toolCallId: m.toolCallId,
+					toolName: m.toolName,
+					isError: m.isError,
+					truncated: true,
+					...(summary ? { toolSummary: summary } : {}),
+				} };
 			}
 			return e;
 		});
@@ -135,8 +165,10 @@ export default function (pi: ExtensionAPI) {
 				if (!ame || ame.type !== "text_delta") return null; // drop thinking/tool deltas
 				return { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: ame.delta } };
 			}
-			case "tool_execution_start":
-				return { type: "tool_execution_start", toolName: event.toolName, toolCallId: event.toolCallId };
+			case "tool_execution_start": {
+				const summary = summarizeArgs(event.toolName, event.args);
+				return { type: "tool_execution_start", toolName: event.toolName, toolCallId: event.toolCallId, ...(summary ? { summary } : {}) };
+			}
 			case "tool_execution_end": {
 				return { type: event.type, toolName: event.toolName, toolCallId: event.toolCallId, isError: event.isError, truncated: true };
 			}
@@ -164,11 +196,11 @@ export default function (pi: ExtensionAPI) {
 
 	const PAGE = 100;
 	// Tail pagination: latest `limit` entries (or the page before cursor `before`).
-	const buildPage = (branch: any[], limit: number, before?: string) => {
+	const buildPage = (branch: any[], limit: number, before?: string, summaries?: Map<string, string>) => {
 		let end = branch.length;
 		if (before) { const i = branch.findIndex((e) => e?.id === before); if (i >= 0) end = i; }
 		const start = Math.max(0, end - limit);
-		return { entries: clientHistory(branch.slice(start, end)), hasMore: start > 0, before: branch[start]?.id, total: branch.length };
+		return { entries: clientHistory(branch.slice(start, end), summaries), hasMore: start > 0, before: branch[start]?.id, total: branch.length };
 	};
 
 	const register = () => {
@@ -280,7 +312,16 @@ export default function (pi: ExtensionAPI) {
 				let branch: any[] = [];
 				try { branch = sessionManager.getBranch(); } catch { branch = []; }
 				const limit = Math.min(Math.max(msg.limit || PAGE, 1), 500);
-				const page = buildPage(branch, limit, msg.before);
+				// Tool call argument summaries keyed by toolCallId (for "read ~/x.png").
+				const summaries = new Map<string, string>();
+				for (const entry of branch) {
+					const m = entry?.message;
+					if (m?.role !== "assistant" || !Array.isArray(m.content)) continue;
+					for (const b of m.content) {
+						if (b?.type === "toolCall" && b.id) summaries.set(b.id, summarizeArgs(b.name, b.arguments));
+					}
+				}
+				const page = buildPage(branch, limit, msg.before, summaries);
 				log("get_history →", page.entries.length, "hasMore", page.hasMore, "total", page.total);
 				send({ type: "history", sessionID: (meta as any).id, reqId: msg.reqId, entries: page.entries, hasMore: page.hasMore, before: page.before, total: page.total });
 				break;

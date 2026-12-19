@@ -655,10 +655,11 @@ final class BridgeClient: ObservableObject {
 			}
 		case "tool_execution_start":
 			let name = event["toolName"] as? String ?? "tool"
+			let summary = event["summary"] as? String ?? ""
 			let callId = event["toolCallId"] as? String ?? ""
 			if callId.isEmpty || !chatItems.contains(where: { $0.toolCallId == callId && $0.kind == .tool }) {
 				chatItems.append(ChatItem(id: "tool-\(callId.isEmpty ? UUID().uuidString : callId)", kind: .tool,
-										  toolName: name, toolTruncated: true,
+										  toolName: name, toolSummary: summary, toolTruncated: true,
 										  toolCallId: callId, toolRunning: true))
 			}
 		case "tool_execution_end":

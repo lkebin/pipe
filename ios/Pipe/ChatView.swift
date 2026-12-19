@@ -16,6 +16,8 @@ struct ChatView: View {
 	@State private var expanded: Set<String> = []
 	@State private var prependAnchor: String?
 	@State private var showSendMenu = false
+	@State private var restoreScrollAnchor: String?
+	@State private var restoreScrollTick = 0
 	@State private var pickedItems: [PhotosPickerItem] = []
 	@State private var pendingImages: [PendingImage] = []
 
@@ -80,6 +82,17 @@ struct ChatView: View {
 					prependAnchor = nil
 					if client.chatItems.contains(where: { $0.id == anchor }) {
 						proxy.scrollTo(anchor, anchor: .top)
+					}
+				}
+				.onChange(of: restoreScrollTick) { _, _ in
+					// Quick Look dismissed: restore the reading position around the
+					// image's message instead of snapping back to the bottom.
+					guard let anchor = restoreScrollAnchor else { return }
+					restoreScrollAnchor = nil
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+						if client.chatItems.contains(where: { $0.id == anchor }) {
+							proxy.scrollTo(anchor, anchor: .center)
+						}
 					}
 				}
 			}
@@ -194,7 +207,7 @@ struct ChatView: View {
 				userStatus(item)
 				VStack(alignment: .trailing, spacing: 4) {
 					ForEach(item.images) { img in
-						imageView(img, maxWidth: 220, alignment: .trailing)
+						imageView(img, maxWidth: 240, alignment: .trailing, itemId: item.id)
 							.opacity(item.pending.isEmpty ? 1 : 0.8)
 					}
 					if !item.text.isEmpty {
@@ -213,7 +226,7 @@ struct ChatView: View {
 				if !item.images.isEmpty || !item.text.isEmpty {
 					VStack(alignment: .leading, spacing: 4) {
 						ForEach(item.images) { img in
-							imageView(img, maxWidth: 240)
+							imageView(img, itemId: item.id)
 						}
 						if !item.text.isEmpty {
 							Text(MarkdownRenderer.render(item.text))
@@ -266,17 +279,20 @@ struct ChatView: View {
 		}
 	}
 
+	/// `maxWidth == nil` lets the image use the full available container width
+	/// (tool rows / assistant), capped by `maxHeight` while preserving aspect.
 	@ViewBuilder
-	private func imageView(_ img: ChatImage, maxWidth: CGFloat, alignment: HorizontalAlignment = .leading) -> some View {
+	private func imageView(_ img: ChatImage, maxWidth: CGFloat? = nil, maxHeight: CGFloat = 280,
+						   alignment: HorizontalAlignment = .leading, itemId: String = "") -> some View {
 		if let ui = img.image {
 			Image(uiImage: ui)
 				.resizable()
 				.scaledToFit()
-				.frame(maxWidth: maxWidth, maxHeight: 260,
+				.frame(maxWidth: maxWidth ?? .infinity, maxHeight: maxHeight,
 					   alignment: Alignment(horizontal: alignment, vertical: .center))
 				.clipShape(RoundedRectangle(cornerRadius: 12))
 				.contentShape(Rectangle())
-				.onTapGesture { openImagePreview(img) }
+				.onTapGesture { openImagePreview(img, itemId: itemId) }
 				.accessibilityLabel("Image attachment")
 				.accessibilityIdentifier("chatImage")
 		} else if img.failed {
@@ -286,26 +302,31 @@ struct ChatView: View {
 					.font(.title3)
 					.foregroundStyle(.secondary)
 			}
-			.frame(width: min(maxWidth, 180), height: 120)
+			.frame(width: min(maxWidth ?? 180, 180), height: 120)
 			.accessibilityLabel("Image unavailable")
 		} else {
 			ZStack {
 				RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.15))
 				ProgressView().controlSize(.small)
 			}
-			.frame(width: min(maxWidth, 180), height: 120)
+			.frame(width: min(maxWidth ?? 180, 180), height: 120)
 			.accessibilityLabel("Loading image")
 			.accessibilityIdentifier("chatImageLoading")
 		}
 	}
 
-	private func openImagePreview(_ img: ChatImage) {
+	private func openImagePreview(_ img: ChatImage, itemId: String) {
 		guard let ui = img.image, let data = ui.jpegData(compressionQuality: 0.92) else { return }
 		let safe = img.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("pipe-preview-\(safe).jpg")
 		do {
 			try data.write(to: url, options: .atomic)
-			QuickLook.present(url: url)
+			QuickLook.present(url: url) {
+				if !itemId.isEmpty {
+					restoreScrollAnchor = itemId
+					restoreScrollTick += 1
+				}
+			}
 		} catch {
 			// Fallback: no preview
 		}
@@ -372,7 +393,9 @@ struct ChatView: View {
 				} else {
 					Image(systemName: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
 				}
-				Text(item.toolName)
+				Text(item.toolSummary.isEmpty ? item.toolName : "\(item.toolName) \(item.toolSummary)")
+					.lineLimit(1)
+					.truncationMode(.middle)
 				Spacer(minLength: 0)
 				if canExpand {
 					Image(systemName: "chevron.right")
@@ -395,7 +418,7 @@ struct ChatView: View {
 						.foregroundStyle(item.toolError ? .red : .secondary)
 				}
 				ForEach(item.images) { img in
-					imageView(img, maxWidth: 240)
+					imageView(img, itemId: item.id)
 				}
 			}
 		}

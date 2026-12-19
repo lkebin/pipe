@@ -30,6 +30,8 @@ struct ChatItem: Identifiable, Equatable {
 	var thinkingChars: Int = 0
 	var entryId: String = ""
 	var toolName: String = ""
+	/// One-line argument preview (e.g. "~/Desktop/x.png" for read, command for bash).
+	var toolSummary: String = ""
 	var toolArgs: String = ""
 	var toolResult: String = ""
 	var toolError: Bool = false
@@ -110,6 +112,7 @@ enum ChatParser {
 		case "toolResult":
 			return ChatItem(id: id, kind: .tool, entryId: id,
 							toolName: msg["toolName"] as? String ?? "tool",
+							toolSummary: msg["toolSummary"] as? String ?? "",
 							toolError: msg["isError"] as? Bool ?? false,
 							toolTruncated: true,
 							toolCallId: msg["toolCallId"] as? String ?? "")
