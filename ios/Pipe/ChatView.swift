@@ -42,9 +42,9 @@ struct ChatView: View {
 		ZStack {
 			ScrollViewReader { proxy in
 				ScrollView {
-					// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
-					// above the final bubble's measured height (half-clipped last message).
-					VStack(alignment: .leading, spacing: 10) {
+					// LazyVStack recycles off-screen rows; image bitmaps are loaded
+					// and released via row visibility (itemBecameVisible/Invisible).
+					LazyVStack(alignment: .leading, spacing: 10) {
 						if client.histHasMore {
 							HStack(spacing: 6) {
 								Spacer()
@@ -54,7 +54,10 @@ struct ChatView: View {
 							}
 						}
 						ForEach(client.chatItems) { item in
-							bubble(item).id(item.id)
+							bubble(item)
+								.id(item.id)
+								.onAppear { client.itemBecameVisible(item.id) }
+								.onDisappear { client.itemBecameInvisible(item.id) }
 						}
 					}
 					.padding(12)
@@ -303,9 +306,14 @@ struct ChatView: View {
 	}
 
 	private func openImagePreview(_ img: ChatImage) {
-		guard let ui = img.image, let data = ui.jpegData(compressionQuality: 0.92) else { return }
+		guard let ui = img.image else { return }
+		let original = ImageStore.shared.diskData(forKey: img.id)
+		let useOriginal = original != nil && (img.mimeType.contains("jpeg") || img.mimeType.contains("jpg") || img.mimeType.contains("png"))
+		let data = useOriginal ? original! : ui.jpegData(compressionQuality: 0.92)
+		guard let data else { return }
+		let ext = useOriginal && img.mimeType.contains("png") ? "png" : "jpg"
 		let safe = img.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-		let url = FileManager.default.temporaryDirectory.appendingPathComponent("pipe-preview-\(safe).jpg")
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("pipe-preview-\(safe).\(ext)")
 		do {
 			try data.write(to: url, options: .atomic)
 			// No SwiftUI state changes here: presenting over the chat keeps the

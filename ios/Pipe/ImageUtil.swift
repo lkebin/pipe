@@ -57,13 +57,23 @@ enum ImageUtil {
 	}
 }
 
-/// Bounded in-memory thumbnail cache keyed by "<entryId>-<imageIndex>".
+/// Two-tier image cache: decoded thumbnails in an NSCache (32MB budget) and
+/// the original image bytes on disk (Caches/pipe-images) so revisiting a
+/// conversation never re-fetches images over the bridge.
 final class ImageStore {
 	static let shared = ImageStore()
 	private let cache = NSCache<NSString, UIImage>()
+	private let diskDir: URL
 
 	private init() {
-		cache.totalCostLimit = 64 * 1024 * 1024
+		cache.totalCostLimit = 32 * 1024 * 1024
+		let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+		diskDir = caches.appendingPathComponent("pipe-images", isDirectory: true)
+		try? FileManager.default.createDirectory(at: diskDir, withIntermediateDirectories: true)
+		NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification,
+											   object: nil, queue: .main) { [weak self] _ in
+			self?.clearMemory()
+		}
 	}
 
 	func thumbnail(forKey key: String) -> UIImage? {
@@ -75,7 +85,49 @@ final class ImageStore {
 		cache.setObject(image, forKey: key as NSString, cost: cost)
 	}
 
-	func removeAll() {
+	func clearMemory() {
 		cache.removeAllObjects()
+	}
+
+	// MARK: - Disk cache (original image bytes)
+
+	private func diskURL(forKey key: String) -> URL {
+		let safe = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+		return diskDir.appendingPathComponent(safe)
+	}
+
+	func hasDiskData(forKey key: String) -> Bool {
+		FileManager.default.fileExists(atPath: diskURL(forKey: key).path)
+	}
+
+	func diskData(forKey key: String) -> Data? {
+		try? Data(contentsOf: diskURL(forKey: key))
+	}
+
+	func storeDisk(_ data: Data, forKey key: String) {
+		try? data.write(to: diskURL(forKey: key), options: .atomic)
+		pruneDiskIfNeeded()
+	}
+
+	/// Keep the on-disk original cache bounded (newest 100 files).
+	private func pruneDiskIfNeeded() {
+		guard let files = try? FileManager.default.contentsOfDirectory(at: diskDir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+		guard files.count > 100 else { return }
+		let sorted = files.sorted {
+			let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+			let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+			return a > b
+		}
+		for url in sorted.dropFirst(100) {
+			try? FileManager.default.removeItem(at: url)
+		}
+	}
+
+	/// Test helper: wipe both tiers.
+	func clearAll() {
+		clearMemory()
+		if let files = try? FileManager.default.contentsOfDirectory(at: diskDir, includingPropertiesForKeys: nil) {
+			for f in files { try? FileManager.default.removeItem(at: f) }
+		}
 	}
 }

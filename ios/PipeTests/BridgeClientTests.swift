@@ -3,6 +3,11 @@ import XCTest
 
 @MainActor
 final class BridgeClientTests: XCTestCase {
+	override func setUp() {
+		super.setUp()
+		ImageStore.shared.clearAll()
+	}
+
 	private func send(_ client: BridgeClient, _ obj: [String: Any]) {
 		let data = try! JSONSerialization.data(withJSONObject: obj)
 		client.handle(String(data: data, encoding: .utf8)!)
@@ -526,9 +531,13 @@ final class BridgeClientTests: XCTestCase {
 		]
 		replyHistory(c, session: "s1", entries: [entry])
 		XCTAssertEqual(c.chatItems.first?.images.count, 1)
+		XCTAssertFalse(c.sentForTesting.contains {
+			($0["type"] as? String) == "get_entry" && ($0["entryId"] as? String) == "e1"
+		}, "history must not eagerly fetch images for invisible rows")
+		c.itemBecameVisible("e1")
 		XCTAssertTrue(c.sentForTesting.contains {
 			($0["type"] as? String) == "get_entry" && ($0["entryId"] as? String) == "e1"
-		}, "image stub should trigger an automatic get_entry")
+		}, "visible image row should trigger get_entry")
 		let raw: [String: Any] = [
 			"id": "e1", "type": "message",
 			"message": ["role": "user", "content": [
@@ -544,6 +553,29 @@ final class BridgeClientTests: XCTestCase {
 		}
 		XCTAssertTrue(loaded, "image should decode after entry response")
 		XCTAssertEqual(c.chatItems.first?.images.first?.loading, false)
+		XCTAssertTrue(ImageStore.shared.hasDiskData(forKey: "e1-0"), "original bytes cached on disk")
+
+		// Off screen → decoded bitmap released, memory cache keeps the thumb.
+		c.itemBecameInvisible("e1")
+		XCTAssertNil(c.chatItems.first?.images.first?.image, "invisible row must release bitmap")
+		let fetchesBefore = c.sentForTesting.filter { ($0["type"] as? String) == "get_entry" }.count
+		c.itemBecameVisible("e1")
+		XCTAssertNotNil(c.chatItems.first?.images.first?.image, "re-visible row restores from memory cache")
+		XCTAssertEqual(c.sentForTesting.filter { ($0["type"] as? String) == "get_entry" }.count, fetchesBefore,
+					   "memory cache hit must not refetch")
+
+		// Memory cache cleared (e.g. memory warning) → rebuild from disk cache.
+		ImageStore.shared.clearMemory()
+		c.itemBecameInvisible("e1")
+		c.itemBecameVisible("e1")
+		var restored = false
+		for _ in 0..<60 {
+			if c.chatItems.first?.images.first?.image != nil { restored = true; break }
+			try? await Task.sleep(nanoseconds: 20_000_000)
+		}
+		XCTAssertTrue(restored, "disk cache should rebuild thumbnail")
+		XCTAssertEqual(c.sentForTesting.filter { ($0["type"] as? String) == "get_entry" }.count, fetchesBefore,
+					   "disk cache hit must not refetch")
 	}
 
 	func testSendImagePromptWireFormatAndConfirm() async {
@@ -606,6 +638,7 @@ final class BridgeClientTests: XCTestCase {
 		replyHistory(c, session: "s1", entries: [toolEntry])
 		XCTAssertEqual(c.chatItems.first?.kind, .tool)
 		XCTAssertEqual(c.chatItems.first?.toolTruncated, true)
+		c.itemBecameVisible("t1")
 		c.requestEntry("t1")
 		let raw: [String: Any] = [
 			"id": "t1", "type": "message",

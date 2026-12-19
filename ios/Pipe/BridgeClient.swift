@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 struct SessionInfo: Identifiable, Decodable, Equatable, Hashable {
 	let id: String
@@ -42,6 +43,8 @@ final class BridgeClient: ObservableObject {
 	private var histLoading = false
 	var pendingHistory: [String: (session: String, mode: String)] = [:]
 	private var imageFetchRequested: Set<String> = []
+	private var visibleItemIDs: Set<String> = []
+	private var memoryWarningObserver: NSObjectProtocol?
 
 	private var task: URLSessionWebSocketTask?
 	private let session = URLSession(configuration: .default)
@@ -56,6 +59,26 @@ final class BridgeClient: ObservableObject {
 
 	init() {
 		bridges = Keychain.loadBridges()
+		memoryWarningObserver = NotificationCenter.default.addObserver(
+			forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+		) { [weak self] _ in
+			Task { @MainActor in self?.releaseOffscreenImageMemory() }
+		}
+	}
+
+	deinit {
+		if let o = memoryWarningObserver { NotificationCenter.default.removeObserver(o) }
+	}
+
+	/// Memory warning: drop decoded bitmaps for rows that aren't on screen.
+	private func releaseOffscreenImageMemory() {
+		ImageStore.shared.clearMemory()
+		for i in chatItems.indices where !visibleItemIDs.contains(chatItems[i].id) {
+			for j in chatItems[i].images.indices where chatItems[i].images[j].image != nil {
+				chatItems[i].images[j].image = nil
+				chatItems[i].images[j].loading = false
+			}
+		}
 	}
 	// Coalesced streaming: buffer text_delta and publish at most every 50ms.
 	private var pendingDelta = ""
@@ -260,6 +283,7 @@ final class BridgeClient: ObservableObject {
 		histHasMore = false; histBefore = nil; histLoading = false
 		pendingHistory.removeAll()
 		imageFetchRequested.removeAll()
+		visibleItemIDs.removeAll()
 		send(["type": "open_session", "sessionID": id])
 		requestHistory(id, mode: "replace")
 	}
@@ -287,6 +311,7 @@ final class BridgeClient: ObservableObject {
 		chatItems = []
 		pendingHistory.removeAll()
 		imageFetchRequested.removeAll()
+		visibleItemIDs.removeAll()
 		histLoading = false
 	}
 
@@ -414,19 +439,87 @@ final class BridgeClient: ObservableObject {
 		send(["type": "get_entry", "sessionID": id, "entryId": entryId])
 	}
 
-	/// Fetch full entries for any visible message whose images are still stubs.
-	private func autoFetchImages(for items: [ChatItem]) {
-		for item in items where !item.entryId.isEmpty {
-			if item.images.contains(where: { $0.image == nil && !$0.failed }) {
-				fetchImagesIfNeeded(entryId: item.entryId)
-			}
-		}
-	}
-
 	private func fetchImagesIfNeeded(entryId: String) {
 		guard !entryId.isEmpty, !imageFetchRequested.contains(entryId) else { return }
 		imageFetchRequested.insert(entryId)
 		requestEntry(entryId)
+	}
+
+	// MARK: - Viewport-driven image lifecycle
+
+	/// Called by the list when a row appears on screen (LazyVStack).
+	func itemBecameVisible(_ itemId: String) {
+		visibleItemIDs.insert(itemId)
+		loadImagesIfNeeded(for: itemId)
+	}
+
+	/// Called when a row is recycled off screen. Drop its decoded bitmaps so
+	/// memory stays proportional to what's actually visible.
+	func itemBecameInvisible(_ itemId: String) {
+		visibleItemIDs.remove(itemId)
+		guard let idx = chatItems.firstIndex(where: { $0.id == itemId }) else { return }
+		let entryId = chatItems[idx].entryId
+		var cleared = false
+		for j in chatItems[idx].images.indices where chatItems[idx].images[j].image != nil {
+			chatItems[idx].images[j].image = nil
+			chatItems[idx].images[j].loading = false
+			cleared = true
+		}
+		// Allow a later visible pass to reload from disk or refetch if needed.
+		if cleared && !entryId.isEmpty && !visibleItemIDs.contains(where: { id in
+			chatItems.first(where: { $0.id == id })?.entryId == entryId
+		}) {
+			imageFetchRequested.remove(entryId)
+		}
+	}
+
+	/// Load image data for one row: memory cache → disk cache → get_entry.
+	private func loadImagesIfNeeded(for itemId: String) {
+		guard let idx = chatItems.firstIndex(where: { $0.id == itemId }) else { return }
+		guard !chatItems[idx].images.isEmpty else { return }
+		let entryId = chatItems[idx].entryId
+		var needsFetch = false
+		var diskDecodes: [(String, Data)] = []
+		for j in chatItems[idx].images.indices where chatItems[idx].images[j].image == nil && !chatItems[idx].images[j].failed {
+			let key = chatItems[idx].images[j].id
+			if let cached = ImageStore.shared.thumbnail(forKey: key) {
+				chatItems[idx].images[j].image = cached
+				chatItems[idx].images[j].loading = false
+			} else if ImageStore.shared.hasDiskData(forKey: key), let data = ImageStore.shared.diskData(forKey: key) {
+				chatItems[idx].images[j].loading = true
+				diskDecodes.append((key, data))
+			} else {
+				needsFetch = true
+			}
+		}
+		for (key, data) in diskDecodes {
+			decodeImageAsync(key: key, data: data, entryId: entryId)
+		}
+		if needsFetch && !entryId.isEmpty {
+			// Mark loading so the placeholder stays a spinner while get_entry is in flight.
+			for j in chatItems[idx].images.indices where chatItems[idx].images[j].image == nil && !chatItems[idx].images[j].failed {
+				chatItems[idx].images[j].loading = true
+			}
+			fetchImagesIfNeeded(entryId: entryId)
+		}
+	}
+
+	private func decodeImageAsync(key: String, data: Data, entryId: String) {
+		let sid = currentSessionID
+		Task { [weak self] in
+			let ui = await Task.detached(priority: .userInitiated) {
+				ImageUtil.downsample(data: data, maxPixel: 800)
+			}.value
+			guard let self, self.currentSessionID == sid else { return }
+			if let ui { ImageStore.shared.store(ui, forKey: key) }
+			for i in self.chatItems.indices where self.chatItems[i].entryId == entryId || self.chatItems[i].images.contains(where: { $0.id == key }) {
+				if let ii = self.chatItems[i].images.firstIndex(where: { $0.id == key }) {
+					self.chatItems[i].images[ii].loading = false
+					if let ui { self.chatItems[i].images[ii].image = ui }
+					else { self.chatItems[i].images[ii].failed = true }
+				}
+			}
+		}
 	}
 
 	private func send(_ obj: [String: Any]) {
@@ -516,8 +609,10 @@ final class BridgeClient: ObservableObject {
 					chatItems = items + queued
 				}
 			}
-			if let items = (obj["entries"] as? [[String: Any]])?.compactMap({ ChatParser.fromEntry($0) }) {
-				autoFetchImages(for: items)
+			// Rows that stay visible across a replace keep their SwiftUI identity
+			// and may not fire onAppear again — reload their images explicitly.
+			for id in visibleItemIDs {
+				loadImagesIfNeeded(for: id)
 			}
 			histHasMore = obj["hasMore"] as? Bool ?? false
 			histBefore = obj["before"] as? String
@@ -558,15 +653,29 @@ final class BridgeClient: ObservableObject {
 				}
 				if !rawImages.isEmpty {
 					let sid = currentSessionID
+					// Persist original bytes to the disk cache (background), then
+					// decode 800px thumbnails off the main thread.
 					Task { [weak self] in
 						let decoded: [(String, UIImage?)] = await Task.detached(priority: .userInitiated) { () -> [(String, UIImage?)] in
-							rawImages.enumerated().map { idx, b in
-								("\(entryId)-\(idx)", ImageUtil.downsample(base64: b.data, maxPixel: 1000))
+							var out: [(String, UIImage?)] = []
+							for (idx, b) in rawImages.enumerated() {
+								let key = "\(entryId)-\(idx)"
+								guard let data = Data(base64Encoded: b.data, options: .ignoreUnknownCharacters) else {
+									out.append((key, nil)); continue
+								}
+								ImageStore.shared.storeDisk(data, forKey: key)
+								out.append((key, ImageUtil.downsample(data: data, maxPixel: 800)))
 							}
+							return out
 						}.value
 						guard let self, self.currentSessionID == sid else { return }
 						for (key, ui) in decoded {
 							if let ui { ImageStore.shared.store(ui, forKey: key) }
+							let itemId = self.chatItems.first(where: { $0.entryId == entryId && $0.images.contains(where: { $0.id == key }) })?.id
+							if let itemId, !self.visibleItemIDs.contains(itemId) {
+								// Row scrolled away while decoding — don't retain bitmap.
+								continue
+							}
 							for i in self.chatItems.indices where self.chatItems[i].entryId == entryId {
 								if let ii = self.chatItems[i].images.firstIndex(where: { $0.id == key }) {
 									self.chatItems[i].images[ii].loading = false
