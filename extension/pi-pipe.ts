@@ -74,6 +74,11 @@ export default function (pi: ExtensionAPI) {
 	// Heavy content (thinking, tool calls/results) is truncated to stubs by
 	// default; clients fetch the full entry on demand via get_entry. Plain text
 	// (the actual conversation) is always kept.
+	const base64Bytes = (data: unknown): number => {
+		if (typeof data !== "string") return 0;
+		const pad = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+		return Math.max(0, Math.floor((data.length * 3) / 4) - pad);
+	};
 	const stubBlock = (b: any): any => {
 		if (b?.type === "thinking" && typeof b.thinking === "string" && b.thinking.length > 0) {
 			return { type: "thinking", truncated: true, chars: b.thinking.length };
@@ -82,8 +87,14 @@ export default function (pi: ExtensionAPI) {
 			return { type: "toolCall", truncated: true, name: b.name, id: b.id };
 		}
 		if (b?.type === "image") {
-			// Image blocks carry base64 data; clients only render text.
-			return { type: "image", truncated: true };
+			// Image blocks carry base64 data; keep only metadata, clients fetch the
+			// full entry on demand via get_entry(entryId).
+			return {
+				type: "image",
+				truncated: true,
+				mimeType: typeof b.mimeType === "string" ? b.mimeType : "image/*",
+				bytes: base64Bytes(b.data),
+			};
 		}
 		return b;
 	};
@@ -224,36 +235,36 @@ export default function (pi: ExtensionAPI) {
 	const handleDownstream = (msg: any) => {
 		switch (msg.type) {
 			case "prompt":
-				if (typeof msg.message === "string") {
-					// While the agent is already processing, a plain sendUserMessage throws;
-					// queue the message as a follow-up instead.
-					try {
-						const busy = running || (ctxRef && typeof ctxRef.isIdle === "function" && !ctxRef.isIdle());
-						if (busy) void pi.sendUserMessage(msg.message, { deliverAs: "followUp" });
-						else void pi.sendUserMessage(msg.message);
-					} catch (e) {
-						log("prompt failed:", String(e));
-					}
-				}
-				break;
 			case "steer":
-				if (typeof msg.message === "string") {
-					try {
-						void pi.sendUserMessage(msg.message, { deliverAs: "steer" });
-					} catch (e) {
-						log("steer failed:", String(e));
+			case "followup": {
+				const text = typeof msg.message === "string" ? msg.message : "";
+				const images = Array.isArray(msg.images)
+					? msg.images
+						.filter((i: any) => i && typeof i.data === "string" && i.data.length > 0 && typeof i.mimeType === "string")
+						.slice(0, 4)
+						.map((i: any) => ({ type: "image", data: i.data, mimeType: i.mimeType }))
+					: [];
+				if (!text && images.length === 0) break;
+				const content: any = images.length
+					? [...(text ? [{ type: "text", text }] : []), ...images]
+					: text;
+				try {
+					if (msg.type === "prompt") {
+						// While the agent is already processing, a plain sendUserMessage throws;
+						// queue the message as a follow-up instead.
+						const busy = running || (ctxRef && typeof ctxRef.isIdle === "function" && !ctxRef.isIdle());
+						const p = busy ? pi.sendUserMessage(content, { deliverAs: "followUp" }) : pi.sendUserMessage(content);
+						void p?.catch?.((e: unknown) => log("prompt failed:", String(e)));
+					} else {
+						const deliverAs = msg.type === "steer" ? "steer" : "followUp";
+						const p = pi.sendUserMessage(content, { deliverAs });
+						void p?.catch?.((e: unknown) => log(msg.type + " failed:", String(e)));
 					}
+				} catch (e) {
+					log(msg.type + " failed:", String(e));
 				}
 				break;
-			case "followup":
-				if (typeof msg.message === "string") {
-					try {
-						void pi.sendUserMessage(msg.message, { deliverAs: "followUp" });
-					} catch (e) {
-						log("followUp failed:", String(e));
-					}
-				}
-				break;
+			}
 			case "abort": {
 				// abort() lives on the event context, not on ExtensionAPI.
 				try {

@@ -41,6 +41,7 @@ final class BridgeClient: ObservableObject {
 	private var histBefore: String?
 	private var histLoading = false
 	var pendingHistory: [String: (session: String, mode: String)] = [:]
+	private var imageFetchRequested: Set<String> = []
 
 	private var task: URLSessionWebSocketTask?
 	private let session = URLSession(configuration: .default)
@@ -258,6 +259,7 @@ final class BridgeClient: ObservableObject {
 		isRunning = false
 		histHasMore = false; histBefore = nil; histLoading = false
 		pendingHistory.removeAll()
+		imageFetchRequested.removeAll()
 		send(["type": "open_session", "sessionID": id])
 		requestHistory(id, mode: "replace")
 	}
@@ -284,17 +286,36 @@ final class BridgeClient: ObservableObject {
 		discardPendingDelta()
 		chatItems = []
 		pendingHistory.removeAll()
+		imageFetchRequested.removeAll()
 		histLoading = false
 	}
 
-	func sendPrompt(_ text: String) {
-		guard let id = currentSessionID, !text.isEmpty else { return }
+	private func wireImages(_ images: [Data]) -> [[String: Any]] {
+		images.map { ["data": $0.base64EncodedString(), "mimeType": "image/jpeg"] }
+	}
+
+	private func localChatImages(_ images: [Data]) -> [ChatImage] {
+		images.enumerated().map { idx, data in
+			ChatImage(id: "local-\(UUID().uuidString)-\(idx)", mimeType: "image/jpeg",
+					  bytes: data.count, image: ImageUtil.downsample(data: data, maxPixel: 700), local: true)
+		}
+	}
+
+	private func outbound(_ type: String, sessionID: String, text: String, images: [Data]) -> [String: Any] {
+		var req: [String: Any] = ["type": type, "sessionID": sessionID, "message": text]
+		if !images.isEmpty { req["images"] = wireImages(images) }
+		return req
+	}
+
+	func sendPrompt(_ text: String, images: [Data] = []) {
+		guard let id = currentSessionID, !text.isEmpty || !images.isEmpty else { return }
 		// Optimistic bubble: shows immediately (even on a slow network) with a
 		// "Sending…" state until pi confirms it via message_end.
 		let localId = "local-\(UUID().uuidString)"
 		chatItems.append(ChatItem(id: localId, kind: .user, text: text,
-								  localKind: "prompt", sendState: "sending"))
-		sendLocal(["type": "prompt", "sessionID": id, "message": text], localId: localId)
+								  localKind: "prompt", sendState: "sending",
+								  images: localChatImages(images), uploadImages: images))
+		sendLocal(outbound("prompt", sessionID: id, text: text, images: images), localId: localId)
 	}
 
 	func compact(_ instructions: String = "") {
@@ -309,35 +330,38 @@ final class BridgeClient: ObservableObject {
 		send(["type": "name", "sessionID": id, "message": name])
 	}
 
-	func steer(_ text: String) {
-		guard let id = currentSessionID, !text.isEmpty else { return }
+	func steer(_ text: String, images: [Data] = []) {
+		guard let id = currentSessionID, !text.isEmpty || !images.isEmpty else { return }
 		// Show it right away at the bottom until pi delivers the real user message.
 		let localId = "local-\(UUID().uuidString)"
 		chatItems.append(ChatItem(id: localId, kind: .user, text: text, pending: "steer",
-								  localKind: "steer", sendState: "sending"))
-		sendLocal(["type": "steer", "sessionID": id, "message": text], localId: localId)
+								  localKind: "steer", sendState: "sending",
+								  images: localChatImages(images), uploadImages: images))
+		sendLocal(outbound("steer", sessionID: id, text: text, images: images), localId: localId)
 	}
 
 	/// Queue a message to be processed after the current agent run finishes.
-	func followUp(_ text: String) {
-		guard let id = currentSessionID, !text.isEmpty else { return }
+	func followUp(_ text: String, images: [Data] = []) {
+		guard let id = currentSessionID, !text.isEmpty || !images.isEmpty else { return }
 		let localId = "local-\(UUID().uuidString)"
 		chatItems.append(ChatItem(id: localId, kind: .user, text: text, pending: "followup",
-								  localKind: "followup", sendState: "sending"))
-		sendLocal(["type": "followup", "sessionID": id, "message": text], localId: localId)
+								  localKind: "followup", sendState: "sending",
+								  images: localChatImages(images), uploadImages: images))
+		sendLocal(outbound("followup", sessionID: id, text: text, images: images), localId: localId)
 	}
 
 	/// Re-send a failed local message (same bubble, back to "sending").
 	func retryLocal(_ localId: String) {
 		guard let idx = chatItems.firstIndex(where: { $0.id == localId }),
-			  let sid = currentSessionID, !chatItems[idx].text.isEmpty else { return }
+			  let sid = currentSessionID,
+			  !chatItems[idx].text.isEmpty || !chatItems[idx].uploadImages.isEmpty else { return }
 		let item = chatItems[idx]
 		chatItems[idx].sendState = "sending"
 		let type: String
 		if item.pending == "steer" || item.localKind == "steer" { type = "steer" }
 		else if item.pending == "followup" || item.localKind == "followup" { type = "followup" }
 		else { type = "prompt" }
-		sendLocal(["type": type, "sessionID": sid, "message": item.text], localId: localId)
+		sendLocal(outbound(type, sessionID: sid, text: item.text, images: item.uploadImages), localId: localId)
 	}
 
 	private func markLocalFailed(_ localId: String) {
@@ -390,6 +414,21 @@ final class BridgeClient: ObservableObject {
 		send(["type": "get_entry", "sessionID": id, "entryId": entryId])
 	}
 
+	/// Fetch full entries for any visible message whose images are still stubs.
+	private func autoFetchImages(for items: [ChatItem]) {
+		for item in items where !item.entryId.isEmpty {
+			if item.images.contains(where: { $0.image == nil && !$0.failed }) {
+				fetchImagesIfNeeded(entryId: item.entryId)
+			}
+		}
+	}
+
+	private func fetchImagesIfNeeded(entryId: String) {
+		guard !entryId.isEmpty, !imageFetchRequested.contains(entryId) else { return }
+		imageFetchRequested.insert(entryId)
+		requestEntry(entryId)
+	}
+
 	private func send(_ obj: [String: Any]) {
 		recordSent(obj)
 		guard let data = try? JSONSerialization.data(withJSONObject: obj),
@@ -432,6 +471,7 @@ final class BridgeClient: ObservableObject {
 			if let id = currentSessionID {
 				send(["type": "open_session", "sessionID": id])
 				pendingHistory.removeAll()
+				imageFetchRequested.removeAll()
 				requestHistory(id, mode: "replace")
 			}
 		case "sessions":
@@ -476,6 +516,9 @@ final class BridgeClient: ObservableObject {
 					chatItems = items + queued
 				}
 			}
+			if let items = (obj["entries"] as? [[String: Any]])?.compactMap({ ChatParser.fromEntry($0) }) {
+				autoFetchImages(for: items)
+			}
 			histHasMore = obj["hasMore"] as? Bool ?? false
 			histBefore = obj["before"] as? String
 			histLoading = false
@@ -492,13 +535,54 @@ final class BridgeClient: ObservableObject {
 			   let entry = obj["entry"] as? [String: Any],
 			   let msg = entry["message"] as? [String: Any] {
 				let role = msg["role"] as? String
+				let content = msg["content"]
+				let rawImages = ChatParser.rawImageBlocks(content)
 				for i in chatItems.indices where chatItems[i].entryId == entryId {
 					if role == "assistant" {
-						chatItems[i].thinking = ChatParser.contentThinking(msg["content"])
+						chatItems[i].thinking = ChatParser.contentThinking(content)
 						chatItems[i].thinkingTruncated = false
 					} else if role == "toolResult" {
-						chatItems[i].toolResult = ChatParser.contentText(msg["content"])
+						chatItems[i].toolResult = ChatParser.contentText(content)
 						chatItems[i].toolTruncated = false
+					}
+					if !rawImages.isEmpty {
+						chatItems[i].images = rawImages.enumerated().map { idx, b in
+							let key = "\(entryId)-\(idx)"
+							let bytes = b.data.count * 3 / 4
+							if let cached = ImageStore.shared.thumbnail(forKey: key) {
+								return ChatImage(id: key, mimeType: b.mimeType, bytes: bytes, image: cached)
+							}
+							return ChatImage(id: key, mimeType: b.mimeType, bytes: bytes, loading: true)
+						}
+					}
+				}
+				if !rawImages.isEmpty {
+					let sid = currentSessionID
+					Task { [weak self] in
+						let decoded: [(String, UIImage?)] = await Task.detached(priority: .userInitiated) { () -> [(String, UIImage?)] in
+							rawImages.enumerated().map { idx, b in
+								("\(entryId)-\(idx)", ImageUtil.downsample(base64: b.data, maxPixel: 1000))
+							}
+						}.value
+						guard let self, self.currentSessionID == sid else { return }
+						for (key, ui) in decoded {
+							if let ui { ImageStore.shared.store(ui, forKey: key) }
+							for i in self.chatItems.indices where self.chatItems[i].entryId == entryId {
+								if let ii = self.chatItems[i].images.firstIndex(where: { $0.id == key }) {
+									self.chatItems[i].images[ii].loading = false
+									if let ui { self.chatItems[i].images[ii].image = ui }
+									else { self.chatItems[i].images[ii].failed = true }
+								}
+							}
+						}
+					}
+				}
+			} else if let entryId = obj["entryId"] as? String {
+				// Entry missing → placeholders can never load.
+				for i in chatItems.indices where chatItems[i].entryId == entryId {
+					for j in chatItems[i].images.indices where chatItems[i].images[j].image == nil {
+						chatItems[i].images[j].loading = false
+						chatItems[i].images[j].failed = true
 					}
 				}
 			}
@@ -547,7 +631,11 @@ final class BridgeClient: ObservableObject {
 						chatItems[idx].pending = ""
 						chatItems[idx].localKind = ""
 						chatItems[idx].sendState = ""
+						chatItems[idx].uploadImages = []
 						if chatItems[idx].text != item.text { chatItems[idx].text = item.text }
+						if chatItems[idx].images.isEmpty && !item.images.isEmpty {
+							chatItems[idx].images = item.images
+						}
 						return
 					}
 				}

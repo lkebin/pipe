@@ -475,3 +475,22 @@ func TestFollowupForwarded(t *testing.T) {
 		t.Fatalf("unexpected followup message: %v", req)
 	}
 }
+
+func TestPromptImagesForwarded(t *testing.T) {
+	env := newTestEnv(t)
+	ext := env.dialExtension(t, "s1")
+	client := env.dialClient(t)
+	client.send(map[string]any{
+		"type": "prompt", "sessionID": "s1", "message": "look at this",
+		"images": []map[string]any{{"data": "aGVsbG8=", "mimeType": "image/jpeg"}},
+	})
+	req := ext.expect("prompt")
+	imgs, _ := req["images"].([]any)
+	if len(imgs) != 1 {
+		t.Fatalf("images not forwarded: %v", req)
+	}
+	img := imgs[0].(map[string]any)
+	if img["data"] != "aGVsbG8=" || img["mimeType"] != "image/jpeg" {
+		t.Fatalf("unexpected image block: %v", img)
+	}
+}

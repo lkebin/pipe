@@ -491,6 +491,155 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(String(plain.characters), "just text, 2 < 3")
 	}
 
+	// MARK: - Images
+
+	private static let tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+	func testChatParserParsesUserImageStub() {
+		let entry: [String: Any] = [
+			"id": "e1", "type": "message",
+			"message": ["role": "user", "content": [
+				["type": "text", "text": "look"],
+				["type": "image", "truncated": true, "mimeType": "image/jpeg", "bytes": 1234],
+			]],
+		]
+		let item = ChatParser.fromEntry(entry)
+		XCTAssertEqual(item?.entryId, "e1")
+		XCTAssertEqual(item?.text, "look")
+		XCTAssertEqual(item?.images.count, 1)
+		XCTAssertEqual(item?.images.first?.id, "e1-0")
+		XCTAssertEqual(item?.images.first?.mimeType, "image/jpeg")
+		XCTAssertEqual(item?.images.first?.bytes, 1234)
+		XCTAssertNil(item?.images.first?.image)
+		XCTAssertEqual(item?.images.first?.loading, true)
+	}
+
+	func testHistoryImageStubAutoFetchesEntryAndDecodes() async {
+		let c = BridgeClient()
+		c.openSession("s1")
+		let entry: [String: Any] = [
+			"id": "e1", "type": "message",
+			"message": ["role": "user", "content": [
+				["type": "text", "text": "pic"],
+				["type": "image", "truncated": true, "mimeType": "image/png", "bytes": 68],
+			]],
+		]
+		replyHistory(c, session: "s1", entries: [entry])
+		XCTAssertEqual(c.chatItems.first?.images.count, 1)
+		XCTAssertTrue(c.sentForTesting.contains {
+			($0["type"] as? String) == "get_entry" && ($0["entryId"] as? String) == "e1"
+		}, "image stub should trigger an automatic get_entry")
+		let raw: [String: Any] = [
+			"id": "e1", "type": "message",
+			"message": ["role": "user", "content": [
+				["type": "text", "text": "pic"],
+				["type": "image", "data": Self.tinyPNG, "mimeType": "image/png"],
+			]],
+		]
+		send(c, ["type": "entry", "sessionID": "s1", "entryId": "e1", "entry": raw])
+		var loaded = false
+		for _ in 0..<60 {
+			if c.chatItems.first?.images.first?.image != nil { loaded = true; break }
+			try? await Task.sleep(nanoseconds: 20_000_000)
+		}
+		XCTAssertTrue(loaded, "image should decode after entry response")
+		XCTAssertEqual(c.chatItems.first?.images.first?.loading, false)
+	}
+
+	func testSendImagePromptWireFormatAndConfirm() async {
+		let c = BridgeClient()
+		c.testTransport = { _, done in done(nil) }
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		let jpeg = Data(base64Encoded: Self.tinyPNG)!
+		c.sendPrompt("look", images: [jpeg])
+		XCTAssertEqual(c.chatItems.last?.images.count, 1)
+		XCTAssertNotNil(c.chatItems.last?.images.first?.image)
+		XCTAssertEqual(c.chatItems.last?.images.first?.local, true)
+		XCTAssertEqual(c.chatItems.last?.uploadImages, [jpeg])
+		guard let req = c.sentForTesting.last(where: { ($0["type"] as? String) == "prompt" }) else {
+			XCTFail("prompt not sent"); return
+		}
+		let imgs = req["images"] as? [[String: Any]]
+		XCTAssertEqual(imgs?.count, 1)
+		XCTAssertEqual(imgs?.first?["mimeType"] as? String, "image/jpeg")
+		XCTAssertEqual(imgs?.first?["data"] as? String, jpeg.base64EncodedString())
+		// pi confirms with a sanitized image stub → local bubble confirmed in place,
+		// local thumbnail kept, retry payload released.
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "message_end", "message": ["role": "user", "content": [
+				["type": "text", "text": "look"],
+				["type": "image", "truncated": true, "mimeType": "image/jpeg", "bytes": 68],
+			]]]])
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.count, 1)
+		XCTAssertEqual(c.chatItems.first?.sendState, "")
+		XCTAssertEqual(c.chatItems.first?.uploadImages.count, 0)
+		XCTAssertNotNil(c.chatItems.first?.images.first?.image, "local thumbnail preserved")
+	}
+
+	func testRetryResendsImagePayload() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		let jpeg = Data(base64Encoded: Self.tinyPNG)!
+		c.sendPrompt("", images: [jpeg]) // offline → failed
+		XCTAssertEqual(c.chatItems.count, 1)
+		XCTAssertEqual(c.chatItems.first?.sendState, "failed")
+		XCTAssertEqual(c.chatItems.first?.uploadImages, [jpeg])
+		let localId = c.chatItems.first!.id
+		c.retryLocal(localId)
+		XCTAssertEqual(c.chatItems.count, 1)
+		let promptsWithImages = c.sentForTesting.filter {
+			($0["type"] as? String) == "prompt" && ($0["images"] as? [[String: Any]])?.count == 1
+		}
+		XCTAssertEqual(promptsWithImages.count, 2, "retry must resend the image payload")
+	}
+
+	func testToolEntryPopulatesImages() async {
+		let c = BridgeClient()
+		c.openSession("s1")
+		let toolEntry: [String: Any] = [
+			"id": "t1", "type": "message",
+			"message": ["role": "toolResult", "toolCallId": "call1", "toolName": "read",
+			            "isError": false, "truncated": true],
+		]
+		replyHistory(c, session: "s1", entries: [toolEntry])
+		XCTAssertEqual(c.chatItems.first?.kind, .tool)
+		XCTAssertEqual(c.chatItems.first?.toolTruncated, true)
+		c.requestEntry("t1")
+		let raw: [String: Any] = [
+			"id": "t1", "type": "message",
+			"message": ["role": "toolResult", "toolCallId": "call1", "toolName": "read", "isError": false,
+			            "content": [
+			                ["type": "text", "text": "Read image file [image/png]"],
+			                ["type": "image", "data": Self.tinyPNG, "mimeType": "image/png"],
+			            ]],
+		]
+		send(c, ["type": "entry", "sessionID": "s1", "entryId": "t1", "entry": raw])
+		var loaded = false
+		for _ in 0..<60 {
+			if c.chatItems.first?.images.first?.image != nil { loaded = true; break }
+			try? await Task.sleep(nanoseconds: 20_000_000)
+		}
+		XCTAssertEqual(c.chatItems.first?.toolTruncated, false)
+		XCTAssertEqual(c.chatItems.first?.toolResult, "Read image file [image/png]")
+		XCTAssertTrue(loaded, "tool result image should decode")
+	}
+
+	func testLiveUserImageShowsPlaceholder() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "message_end", "message": ["role": "user", "content": [
+				["type": "text", "text": "desktop pic"],
+				["type": "image", "truncated": true, "mimeType": "image/jpeg", "bytes": 900],
+			]]]])
+		XCTAssertEqual(c.chatItems.last?.text, "desktop pic")
+		XCTAssertEqual(c.chatItems.last?.images.count, 1)
+		XCTAssertNil(c.chatItems.last?.images.first?.image)
+	}
+
 	// MARK: - ChatParser
 
 	func testChatParserHistoryStubs() {

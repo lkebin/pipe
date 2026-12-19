@@ -14,6 +14,11 @@ type SessionMeta struct {
 	Status      string `json:"status,omitempty"` // idle | running | offline
 }
 
+type ImageBlock struct {
+	Data     string `json:"data"`
+	MimeType string `json:"mimeType"`
+}
+
 type Message struct {
 	Type      string          `json:"type"`
 	Role      string          `json:"role,omitempty"` // extension | client
@@ -25,6 +30,7 @@ type Message struct {
 	Entries   json.RawMessage `json:"entries,omitempty"`
 	Event     json.RawMessage `json:"event,omitempty"`
 	Message   string          `json:"message,omitempty"`
+	Images    []ImageBlock    `json:"images,omitempty"`
 	EntryID   string          `json:"entryId,omitempty"`
 	Entry     json.RawMessage `json:"entry,omitempty"`
 	Thinking  string          `json:"thinking,omitempty"`
