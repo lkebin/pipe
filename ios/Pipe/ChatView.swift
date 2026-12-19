@@ -21,6 +21,7 @@ struct ChatView: View {
 	@State private var pendingImages: [PendingImage] = []
 	@State private var showPhotosPicker = false
 	@State private var showFileImporter = false
+	@State private var showAttachmentMenu = false
 	@State private var showScrollToBottom = false
 	@State private var visibleIDs: Set<String> = []
 	@State private var viewportHeight: CGFloat = 800
@@ -397,6 +398,41 @@ struct ChatView: View {
 		submit()
 	}
 
+	/// Anchored popover menu for "+" (same style as the send menu — keeps the
+	/// keyboard up and never hides/shrinks the input bar).
+	private var attachmentMenu: some View {
+		VStack(alignment: .leading, spacing: 0) {
+			attachmentMenuRow("Photo Library", systemImage: "photo.on.rectangle") {
+				showPhotosPicker = true
+			}
+			Divider()
+			attachmentMenuRow("Files", systemImage: "folder") {
+				showFileImporter = true
+			}
+		}
+		.frame(minWidth: 190)
+		.presentationCompactAdaptation(.popover)
+	}
+
+	private func attachmentMenuRow(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+		Button {
+			showAttachmentMenu = false
+			// Let the popover dismiss before presenting the system picker.
+			Task { @MainActor in
+				try? await Task.sleep(nanoseconds: 200_000_000)
+				action()
+			}
+		} label: {
+			Label(title, systemImage: systemImage)
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.padding(.horizontal, 16)
+				.padding(.vertical, 11)
+				.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.foregroundStyle(Color.primary)
+	}
+
 	/// Anchored popover menu (keeps the keyboard up, unlike a system context menu).
 	private var sendMenu: some View {
 		let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -507,13 +543,8 @@ struct ChatView: View {
 					.padding(.trailing, 52)
 					.animation(.easeInOut(duration: 0.12), value: input)
 					.overlay(alignment: .bottomLeading) {
-						Menu {
-							Button { showPhotosPicker = true } label: {
-								Label("Photo Library", systemImage: "photo.on.rectangle")
-							}
-							Button { showFileImporter = true } label: {
-								Label("Files", systemImage: "folder")
-							}
+						Button {
+							showAttachmentMenu.toggle()
 						} label: {
 							Image(systemName: "plus")
 								.font(.system(size: 22, weight: .medium))
@@ -521,9 +552,13 @@ struct ChatView: View {
 								.frame(width: 44, height: 44)
 								.contentShape(Rectangle())
 						}
+						.buttonStyle(.plain)
 						.disabled(pendingImages.count >= 4)
 						.accessibilityLabel("Add attachment")
 						.accessibilityIdentifier("addAttachmentButton")
+						.popover(isPresented: $showAttachmentMenu, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+							attachmentMenu
+						}
 						.padding(.leading, 2)
 					}
 				Image(systemName: "arrow.up.circle.fill")
