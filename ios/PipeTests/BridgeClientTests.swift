@@ -356,6 +356,34 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.chatItems.first?.text, "late")
 	}
 
+	func testQueuedSteerNotMarkedFailedByReconnect() {
+		let c = BridgeClient()
+		c.testTransport = { _, done in done(nil) } // WS write succeeds
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.steer("wait for tool")
+		XCTAssertEqual(c.chatItems.last?.sendState, "sending")
+		// Socket drops and reconnects while pi still has the steer queued; the
+		// history page does not contain it yet → must stay queued, not failed.
+		send(c, ["type": "hello_ack"])
+		replyHistory(c, session: "s1", entries: [])
+		XCTAssertEqual(c.chatItems.last?.pending, "steer")
+		XCTAssertEqual(c.chatItems.last?.sendState, "sending")
+		XCTAssertNotEqual(c.chatItems.last?.sendState, "failed")
+	}
+
+	func testSendErrorMarksLocalFailed() async {
+		let c = BridgeClient()
+		c.testTransport = { _, done in done(NSError(domain: "test", code: 1)) }
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.steer("lost write")
+		// Completion hops to the main actor; let it run.
+		try? await Task.sleep(nanoseconds: 50_000_000)
+		XCTAssertEqual(c.chatItems.last?.sendState, "failed")
+		XCTAssertEqual(c.chatItems.last?.pending, "steer")
+	}
+
 	func testPendingClearedWhenAgentSettlesAborted() {
 		let c = BridgeClient()
 		c.openSession("s1")

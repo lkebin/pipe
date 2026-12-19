@@ -10,11 +10,6 @@ struct ChatView: View {
 		client.sessions.first(where: { $0.id == session.id }) ?? session
 	}
 	@State private var input = ""
-	@FocusState private var inputFocused: Bool
-	/// Bumped whenever input is cleared programmatically, so the TextField is
-	/// recreated. Setting `input = ""` alone leaves Chinese-IME marked text
-	/// visibly stuck in the field on device.
-	@State private var inputEpoch = 0
 	@State private var expanded: Set<String> = []
 	@State private var prependAnchor: String?
 	@State private var showSendMenu = false
@@ -171,22 +166,29 @@ struct ChatView: View {
 	}
 
 	private func thinkingRow(_ item: ChatItem) -> some View {
-		let isOpen = expanded.contains(item.id)
+		// A truncated row from a live event has no entryId yet (it only exists
+		// once the settled history replace lands), so it cannot be expanded —
+		// show it as a static row instead of a dead chevron.
+		let canExpand = !item.thinkingTruncated || !item.entryId.isEmpty
+		let isOpen = canExpand && expanded.contains(item.id)
 		return VStack(alignment: .leading, spacing: 4) {
-			Button {
-				toggleRow(item, needsLoad: item.thinkingTruncated)
-			} label: {
-				HStack(spacing: 4) {
-					Image(systemName: "brain")
-					Text(item.thinkingTruncated ? "Thinking (\(item.thinkingChars) chars)" : "Thinking")
+			let label = HStack(spacing: 4) {
+				Image(systemName: "brain")
+				Text(item.thinkingTruncated ? "Thinking (\(item.thinkingChars) chars)" : "Thinking")
+				if canExpand {
 					Image(systemName: "chevron.right")
 						.rotationEffect(.degrees(isOpen ? 90 : 0))
 				}
-				.font(.caption)
-				.foregroundStyle(.secondary)
-				.contentShape(Rectangle())
 			}
-			.buttonStyle(.plain)
+			.font(.caption)
+			.foregroundStyle(.secondary)
+			.contentShape(Rectangle())
+			if canExpand {
+				Button { toggleRow(item, needsLoad: item.thinkingTruncated) } label: { label }
+					.buttonStyle(.plain)
+			} else {
+				label
+			}
 			if isOpen && !item.thinkingTruncated && !item.thinking.isEmpty {
 				Text(item.thinking)
 					.font(.caption)
@@ -196,27 +198,31 @@ struct ChatView: View {
 	}
 
 	private func toolRow(_ item: ChatItem) -> some View {
-		let isOpen = expanded.contains(item.id)
+		let canExpand = !item.toolTruncated || !item.entryId.isEmpty
+		let isOpen = canExpand && expanded.contains(item.id)
 		return VStack(alignment: .leading, spacing: 4) {
-			Button {
-				toggleRow(item, needsLoad: item.toolTruncated)
-			} label: {
-				HStack(spacing: 6) {
-					if item.toolRunning {
-						ProgressView().controlSize(.mini)
-					} else {
-						Image(systemName: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
-					}
-					Text(item.toolName)
-					Spacer(minLength: 0)
+			let label = HStack(spacing: 6) {
+				if item.toolRunning {
+					ProgressView().controlSize(.mini)
+				} else {
+					Image(systemName: item.toolError ? "xmark.circle" : "wrench.and.screwdriver")
+				}
+				Text(item.toolName)
+				Spacer(minLength: 0)
+				if canExpand {
 					Image(systemName: "chevron.right")
 						.rotationEffect(.degrees(isOpen ? 90 : 0))
 				}
-				.font(.caption)
-				.foregroundStyle(item.toolRunning ? Color.secondary : (item.toolError ? Color.red : Color.primary))
-				.contentShape(Rectangle())
 			}
-			.buttonStyle(.plain)
+			.font(.caption)
+			.foregroundStyle(item.toolRunning ? Color.secondary : (item.toolError ? Color.red : Color.primary))
+			.contentShape(Rectangle())
+			if canExpand {
+				Button { toggleRow(item, needsLoad: item.toolTruncated) } label: { label }
+					.buttonStyle(.plain)
+			} else {
+				label
+			}
 			if isOpen && !item.toolTruncated {
 				Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
 					.font(.caption.monospaced())
@@ -239,14 +245,10 @@ struct ChatView: View {
 		return Self.commands.filter { q == "/" || $0.cmd.hasPrefix(q) }
 	}
 
-	/// Clear the field, recreating the TextField if needed while keeping focus.
+	/// `ChatInputView` clears marked text in place, so a plain binding reset is
+	/// enough — focus and the keyboard stay put.
 	private func clearInput() {
-		let keepFocus = inputFocused
 		input = ""
-		inputEpoch += 1
-		if keepFocus {
-			DispatchQueue.main.async { inputFocused = true }
-		}
 	}
 
 	private func submit() {
@@ -350,18 +352,18 @@ struct ChatView: View {
 		VStack(spacing: 6) {
 			if input.hasPrefix("/") { commandBar }
 			ZStack(alignment: .bottomTrailing) {
-				TextField("Message…", text: $input, axis: .vertical)
-					.textFieldStyle(.plain)
-					.font(.body)
-					.lineLimit(1...6)
-					.padding(.leading, 16)
-					.padding(.trailing, 52)
-					.padding(.vertical, 10)
-					.frame(minHeight: 44, alignment: .bottom)
-					.accessibilityIdentifier("chatInput")
-					.focused($inputFocused)
-					.id(inputEpoch)
-					.onSubmit(submit)
+				ZStack(alignment: .topLeading) {
+					if input.isEmpty {
+						Text("Message…")
+							.font(.body)
+							.foregroundStyle(.secondary)
+							.padding(.top, 11)
+							.allowsHitTesting(false)
+					}
+					ChatInputView(text: $input)
+						.padding(.leading, 16)
+						.padding(.trailing, 52)
+				}
 				Image(systemName: "arrow.up.circle.fill")
 					.font(.system(size: 30))
 					.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))

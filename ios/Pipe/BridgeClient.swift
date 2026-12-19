@@ -114,7 +114,11 @@ final class BridgeClient: ObservableObject {
 
 	private func handleConnectionFailure() {
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
-		markSendingFailed() // socket died before delivery was confirmed
+		// Do NOT mark locally-sent items failed here: a steer/follow-up whose
+		// write succeeded is already queued in pi even if the socket then drops,
+		// and pi only confirms it via message_end when it is consumed (possibly
+		// minutes later, after the current tool finishes). Transport-level send
+		// failures mark the item failed in sendLocal's completion instead.
 		failureCount += 1
 		if failureCount >= maxConnectFailures {
 			reconnectTimer?.invalidate(); reconnectTimer = nil
@@ -339,12 +343,6 @@ final class BridgeClient: ObservableObject {
 	private func markLocalFailed(_ localId: String) {
 		guard let idx = chatItems.firstIndex(where: { $0.id == localId }) else { return }
 		if !chatItems[idx].localKind.isEmpty { chatItems[idx].sendState = "failed" }
-	}
-
-	private func markSendingFailed() {
-		for i in chatItems.indices where !chatItems[i].localKind.isEmpty && chatItems[i].sendState == "sending" {
-			chatItems[i].sendState = "failed"
-		}
 	}
 
 	/// Record outbound messages (bounded) so unit tests can verify what was sent.

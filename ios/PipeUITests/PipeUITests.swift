@@ -59,7 +59,7 @@ final class PipeUITests: XCTestCase {
 		openChat(app)
 
 		// Chat view: type a prompt and send.
-		let input = app.textFields["chatInput"]
+		let input = app.textViews["chatInput"]
 		XCTAssertTrue(input.waitForExistence(timeout: 10))
 		input.tap()
 		input.typeText("Reply with exactly: UI_OK")
@@ -77,7 +77,7 @@ final class PipeUITests: XCTestCase {
 	func testRenameUpdatesChatTitle() throws {
 		let app = launchConnected()
 		openChat(app)
-		let input = app.textFields["chatInput"]
+		let input = app.textViews["chatInput"]
 		XCTAssertTrue(input.waitForExistence(timeout: 10))
 
 		input.tap()
@@ -131,7 +131,7 @@ final class PipeUITests: XCTestCase {
 	func testScrollDismissesKeyboard() throws {
 		let app = launchConnected()
 		openChat(app)
-		let input = app.textFields["chatInput"]
+		let input = app.textViews["chatInput"]
 		XCTAssertTrue(input.waitForExistence(timeout: 10))
 		input.tap()
 		XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
