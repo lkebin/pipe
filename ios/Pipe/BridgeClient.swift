@@ -23,6 +23,12 @@ struct SessionInfo: Identifiable, Decodable, Equatable, Hashable {
 	}
 }
 
+struct UsageInfo: Decodable, Equatable {
+	var tokens: Int?
+	var contextWindow: Int
+	var percent: Double?
+}
+
 /// WebSocket client to pipe-bridge. M1: connect + list sessions.
 @MainActor
 final class BridgeClient: ObservableObject {
@@ -38,6 +44,7 @@ final class BridgeClient: ObservableObject {
 	@Published var currentBridgeID: UUID?
 	@Published var chatItems: [ChatItem] = []
 	@Published var isRunning = false
+	@Published var usage: UsageInfo?
 	@Published var histHasMore = false
 	@Published var histLoading = false
 	private var histBefore: String?
@@ -280,12 +287,14 @@ final class BridgeClient: ObservableObject {
 		discardPendingDelta()
 		chatItems = []
 		isRunning = false
+		usage = nil
 		histHasMore = false; histBefore = nil; histLoading = false
 		pendingHistory.removeAll()
 		imageFetchRequested.removeAll()
 		visibleItemIDs.removeAll()
 		send(["type": "open_session", "sessionID": id])
 		requestHistory(id, mode: "replace")
+		send(["type": "get_usage", "sessionID": id])
 	}
 
 	private func requestHistory(_ id: String, mode: String, before: String? = nil) {
@@ -309,6 +318,7 @@ final class BridgeClient: ObservableObject {
 		currentSessionID = nil
 		discardPendingDelta()
 		chatItems = []
+		usage = nil
 		pendingHistory.removeAll()
 		imageFetchRequested.removeAll()
 		visibleItemIDs.removeAll()
@@ -694,6 +704,13 @@ final class BridgeClient: ObservableObject {
 						chatItems[i].images[j].failed = true
 					}
 				}
+			}
+		case "usage":
+			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
+			if let u = obj["usage"] as? [String: Any],
+			   let data = try? JSONSerialization.data(withJSONObject: u),
+			   let decoded = try? JSONDecoder().decode(UsageInfo.self, from: data) {
+				usage = decoded
 			}
 		case "event":
 			// Drop events for sessions other than the open one (in-flight events

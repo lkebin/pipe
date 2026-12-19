@@ -494,3 +494,35 @@ func TestPromptImagesForwarded(t *testing.T) {
 		t.Fatalf("unexpected image block: %v", img)
 	}
 }
+
+func TestUsageBroadcastAndCachedOnOpen(t *testing.T) {
+	env := newTestEnv(t)
+	ext := env.dialExtension(t, "s1")
+	client := env.dialClient(t)
+	client.send(map[string]any{"type": "open_session", "sessionID": "s1"})
+	ext.send(map[string]any{"type": "usage", "sessionID": "s1",
+		"usage": map[string]any{"tokens": 1234, "contextWindow": 100000, "percent": 1.23}})
+	// skip any initial messages (status) until usage
+	var msg map[string]any
+	for i := 0; i < 5; i++ {
+		msg = client.expect("usage")
+		break
+	}
+	u, _ := msg["usage"].(map[string]any)
+	if u["contextWindow"].(float64) != 100000 {
+		t.Fatalf("usage not broadcast: %v", msg)
+	}
+	// A second client opening the session gets the cached latest usage.
+	c2 := env.dialClient(t)
+	c2.send(map[string]any{"type": "open_session", "sessionID": "s1"})
+	got := c2.expect("usage")
+	if got["sessionID"] != "s1" || got["usage"] == nil {
+		t.Fatalf("cached usage missing on open_session: %v", got)
+	}
+	// get_usage from a client is forwarded to the extension.
+	client.send(map[string]any{"type": "get_usage", "sessionID": "s1"})
+	req := ext.expect("get_usage")
+	if req["sessionID"] != "s1" {
+		t.Fatalf("unexpected get_usage: %v", req)
+	}
+}

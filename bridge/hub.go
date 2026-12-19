@@ -20,6 +20,7 @@ type Hub struct {
 	clients    map[*Conn]struct{}          // iOS connections
 	subs       map[*Conn]map[string]bool   // client -> subscribed sessionIDs
 	meta         map[string]SessionMeta      // sessionID -> metadata
+	usage        map[string]json.RawMessage  // sessionID -> latest context usage
 	pending      map[string]pendingHistory // reqId -> requester for in-flight get_history
 	pendingOrder []string                 // FIFO order of pending reqIds (legacy fallback)
 	seq          uint64                   // monotonic counter for server-assigned reqIds
@@ -46,6 +47,7 @@ func newHub(token string) *Hub {
 		clients:      make(map[*Conn]struct{}),
 		subs:         make(map[*Conn]map[string]bool),
 		meta:         make(map[string]SessionMeta),
+		usage:        make(map[string]json.RawMessage),
 		pending:      make(map[string]pendingHistory),
 		pendingOrder: nil,
 		offlineGrace: 8 * time.Second,
@@ -164,6 +166,16 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 			h.meta[c.sessionID] = meta
 			h.broadcastSessions()
 		}
+	case "usage":
+		if c.sessionID == "" || len(m.Usage) == 0 {
+			return
+		}
+		h.usage[c.sessionID] = m.Usage
+		for cl := range h.clients {
+			if h.subs[cl][c.sessionID] {
+				cl.sendMsg(&Message{Type: "usage", SessionID: c.sessionID, Usage: m.Usage})
+			}
+		}
 	case "meta":
 		if m.Session != nil {
 			if meta, ok := h.meta[c.sessionID]; ok {
@@ -197,6 +209,9 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		if meta, ok := h.meta[m.SessionID]; ok {
 			c.sendMsg(&Message{Type: "status", SessionID: m.SessionID, Status: meta.Status})
 		}
+		if u, ok := h.usage[m.SessionID]; ok && len(u) > 0 {
+			c.sendMsg(&Message{Type: "usage", SessionID: m.SessionID, Usage: u})
+		}
 	case "get_history":
 		// Client-driven history request. Correlate the response with reqId and
 		// route it back to this client only.
@@ -217,6 +232,10 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 	case "get_thinking":
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			ext.sendMsg(&Message{Type: "get_thinking", SessionID: m.SessionID, EntryID: m.EntryID})
+		}
+	case "get_usage":
+		if ext, ok := h.extensions[m.SessionID]; ok {
+			ext.sendMsg(&Message{Type: "get_usage", SessionID: m.SessionID})
 		}
 	case "get_entry":
 		if ext, ok := h.extensions[m.SessionID]; ok {
@@ -282,6 +301,7 @@ func (h *Hub) disconnect(c *Conn) {
 	if c.role == "extension" && c.sessionID != "" {
 		if h.extensions[c.sessionID] == c {
 			delete(h.extensions, c.sessionID)
+			delete(h.usage, c.sessionID)
 			if meta, ok := h.meta[c.sessionID]; ok {
 				meta.Status = "offline"
 				h.meta[c.sessionID] = meta

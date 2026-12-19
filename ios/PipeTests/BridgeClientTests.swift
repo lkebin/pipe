@@ -496,6 +496,39 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(String(plain.characters), "just text, 2 < 3")
 	}
 
+	// MARK: - Context usage
+
+	func testUsageMessageUpdatesForCurrentSessionAndResets() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		XCTAssertTrue(c.sentForTesting.contains {
+			($0["type"] as? String) == "get_usage" && ($0["sessionID"] as? String) == "s1"
+		}, "opening a session should request usage")
+		XCTAssertNil(c.usage)
+		send(c, ["type": "usage", "sessionID": "s1",
+		          "usage": ["tokens": 1234, "contextWindow": 100000, "percent": 1.23]])
+		XCTAssertEqual(c.usage, UsageInfo(tokens: 1234, contextWindow: 100000, percent: 1.23))
+		// Foreign session usage must be ignored.
+		send(c, ["type": "usage", "sessionID": "s2",
+		          "usage": ["tokens": 999, "contextWindow": 100000, "percent": 9.9]])
+		XCTAssertEqual(c.usage?.tokens, 1234)
+		// Opening another session resets usage.
+		c.openSession("s2")
+		XCTAssertNil(c.usage)
+	}
+
+	func testUsageUnknownAfterCompaction() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		send(c, ["type": "usage", "sessionID": "s1",
+		          "usage": ["tokens": NSNull(), "contextWindow": 100000, "percent": NSNull()]])
+		XCTAssertEqual(c.usage?.contextWindow, 100000)
+		XCTAssertNil(c.usage?.tokens)
+		XCTAssertNil(c.usage?.percent)
+	}
+
 	// MARK: - Images
 
 	private static let tinyPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="

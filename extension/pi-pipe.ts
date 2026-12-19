@@ -71,6 +71,24 @@ export default function (pi: ExtensionAPI) {
 		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
 	};
 
+	// Push current context usage (tokens / contextWindow / percent) to clients.
+	const sendUsage = () => {
+		if (!meta) return;
+		try {
+			const u = ctxRef && typeof ctxRef.getContextUsage === "function" ? ctxRef.getContextUsage() : undefined;
+			if (!u) return;
+			send({
+				type: "usage",
+				sessionID: (meta as any).id,
+				usage: {
+					tokens: typeof u.tokens === "number" ? u.tokens : null,
+					contextWindow: typeof u.contextWindow === "number" ? u.contextWindow : 0,
+					percent: typeof u.percent === "number" ? u.percent : null,
+				},
+			});
+		} catch { /* ignore */ }
+	};
+
 	// Heavy content (thinking, tool calls/results) is truncated to stubs by
 	// default; clients fetch the full entry on demand via get_entry. Plain text
 	// (the actual conversation) is always kept.
@@ -228,6 +246,7 @@ export default function (pi: ExtensionAPI) {
 			reconnectDelay = 1000;
 			log("WS open; registering", (meta as any)?.id);
 			register();
+			sendUsage();
 		};
 		sock.onmessage = (ev) => {
 			if (ws !== sock) return;
@@ -326,6 +345,10 @@ export default function (pi: ExtensionAPI) {
 				send({ type: "history", sessionID: (meta as any).id, reqId: msg.reqId, entries: page.entries, hasMore: page.hasMore, before: page.before, total: page.total });
 				break;
 			}
+			case "get_usage": {
+				sendUsage();
+				break;
+			}
 			case "get_entry": {
 				if (!sessionManager || !meta) break;
 				let entries: any[] = [];
@@ -401,6 +424,11 @@ export default function (pi: ExtensionAPI) {
 				running = false;
 				send({ type: "status", sessionID: (meta as any).id, status: "idle" });
 			}
+			// Usage is persisted after the extension event — refresh on next tick.
+			const isAssistantEnd = name === "message_end" && (event as any)?.message?.role === "assistant";
+			if (isAssistantEnd || name === "agent_settled" || name === "session_compact" || name === "session_compact_failed") {
+				setTimeout(sendUsage, 0);
+			}
 		});
 	}
 
@@ -429,6 +457,7 @@ export default function (pi: ExtensionAPI) {
 		if (!modelId || (meta as any).model === modelId) return;
 		(meta as any).model = modelId;
 		send({ type: "meta", sessionID: (meta as any).id, session: meta });
+		setTimeout(sendUsage, 0);
 	});
 
 	pi.on("session_shutdown" as any, async (_event: any) => {

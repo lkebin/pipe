@@ -31,6 +31,7 @@ type Message struct {
 	Event     json.RawMessage `json:"event,omitempty"`
 	Message   string          `json:"message,omitempty"`
 	Images    []ImageBlock    `json:"images,omitempty"`
+	Usage     json.RawMessage `json:"usage,omitempty"`
 	EntryID   string          `json:"entryId,omitempty"`
 	Entry     json.RawMessage `json:"entry,omitempty"`
 	Thinking  string          `json:"thinking,omitempty"`

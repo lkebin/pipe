@@ -22,6 +22,7 @@ struct ChatView: View {
 	@State private var showPhotosPicker = false
 	@State private var showFileImporter = false
 	@State private var showAttachmentMenu = false
+	@State private var showUsagePopover = false
 	@State private var showScrollToBottom = false
 	@State private var visibleIDs: Set<String> = []
 	@State private var viewportHeight: CGFloat = 800
@@ -49,6 +50,101 @@ struct ChatView: View {
 	private struct TopOffsetKey: PreferenceKey {
 		static var defaultValue: CGFloat = 0
 		static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+	}
+
+	private func usageColor(_ u: UsageInfo) -> Color {
+		guard let p = u.percent else { return .secondary }
+		if p >= 85 { return .red }
+		if p >= 70 { return .orange }
+		return .primary
+	}
+
+	private func usageButton(_ u: UsageInfo) -> some View {
+		let pct = u.percent
+		let frac = min(max((pct ?? 0) / 100.0, 0), 1)
+		let color = usageColor(u)
+		return Button {
+			showUsagePopover.toggle()
+		} label: {
+			HStack(spacing: 4) {
+				ZStack {
+					Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
+					if pct != nil {
+						Circle()
+							.trim(from: 0, to: frac)
+							.stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+							.rotationEffect(.degrees(-90))
+					}
+				}
+				.frame(width: 15, height: 15)
+				Text(pct != nil ? "\(Int((pct ?? 0).rounded()))%" : "—")
+					.font(.caption2.monospacedDigit())
+					.foregroundStyle(color)
+			}
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel("Context usage")
+		.accessibilityValue(usageSummary(u))
+		.accessibilityIdentifier("usageButton")
+		.popover(isPresented: $showUsagePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+			usagePopover(u)
+				.presentationCompactAdaptation(.popover)
+		}
+	}
+
+	private func usageSummary(_ u: UsageInfo) -> String {
+		if let tokens = u.tokens, let pct = u.percent {
+			return "\(Self.formatTokens(tokens)) of \(Self.formatTokens(u.contextWindow)) tokens, \(String(format: "%.1f", pct))%"
+		}
+		return "Unknown, window \(Self.formatTokens(u.contextWindow)) tokens"
+	}
+
+	@ViewBuilder
+	private func usagePopover(_ u: UsageInfo) -> some View {
+		VStack(alignment: .leading, spacing: 10) {
+			Text("Context Usage").font(.headline)
+			if let tokens = u.tokens, let pct = u.percent {
+				Text("\(Self.formatTokens(tokens)) / \(Self.formatTokens(u.contextWindow)) tokens")
+					.font(.callout.monospacedDigit())
+				Text(String(format: "%.1f%% used", pct))
+					.font(.caption)
+					.foregroundStyle(.secondary)
+				ProgressView(value: min(max(pct / 100.0, 0), 1))
+					.tint(usageColor(u))
+			} else {
+				Text("Usage unknown until the next response")
+					.font(.caption)
+					.foregroundStyle(.secondary)
+				Text("Context window: \(Self.formatTokens(u.contextWindow)) tokens")
+					.font(.caption)
+					.foregroundStyle(.secondary)
+			}
+			Divider()
+			Button {
+				showUsagePopover = false
+				client.compact()
+			} label: {
+				Label("Compact context", systemImage: "arrow.down.right.and.arrow.up.left")
+					.frame(maxWidth: .infinity)
+			}
+			.buttonStyle(.bordered)
+			.accessibilityIdentifier("compactFromUsage")
+		}
+		.padding(16)
+		.frame(minWidth: 240)
+	}
+
+	private static func formatTokens(_ n: Int) -> String {
+		if n >= 1_000_000 {
+			let v = Double(n) / 1_000_000
+			return v >= 10 ? String(format: "%.0fM", v) : String(format: "%.1fM", v)
+		}
+		if n >= 1_000 {
+			let v = Double(n) / 1_000
+			return v >= 100 ? String(format: "%.0fk", v) : String(format: "%.1fk", v)
+		}
+		return "\(n)"
 	}
 
 	private func requestOlder() {
@@ -205,6 +301,11 @@ struct ChatView: View {
 					if let sub = liveSession.subtitle {
 						Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
 					}
+				}
+			}
+			ToolbarItem(placement: .topBarTrailing) {
+				if let u = client.usage {
+					usageButton(u)
 				}
 			}
 		}
