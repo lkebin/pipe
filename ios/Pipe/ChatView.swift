@@ -99,8 +99,23 @@ struct ChatView: View {
 			HStack {
 				Spacer(minLength: 40)
 				VStack(alignment: .trailing, spacing: 2) {
-					if !item.pending.isEmpty {
+					if item.sendState == "failed" {
+						Button { client.retryLocal(item.id) } label: {
+							HStack(spacing: 3) {
+								Image(systemName: "exclamationmark.circle.fill")
+								Text(failedLabel(item))
+							}
+							.font(.caption2)
+							.foregroundStyle(.red)
+						}
+						.buttonStyle(.plain)
+						.accessibilityIdentifier("retryButton")
+					} else if !item.pending.isEmpty {
 						Text(item.pending == "steer" ? "Steer · queued" : "Follow up · queued")
+							.font(.caption2)
+							.foregroundStyle(.secondary)
+					} else if item.sendState == "sending" {
+						Text("Sending…")
 							.font(.caption2)
 							.foregroundStyle(.secondary)
 					}
@@ -133,6 +148,14 @@ struct ChatView: View {
 					.multilineTextAlignment(.center)
 				Spacer()
 			}
+		}
+	}
+
+	private func failedLabel(_ item: ChatItem) -> String {
+		switch item.pending {
+		case "steer": return "Steer not delivered · Tap to retry"
+		case "followup": return "Follow up not delivered · Tap to retry"
+		default: return "Not delivered · Tap to retry"
 		}
 	}
 

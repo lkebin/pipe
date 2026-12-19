@@ -22,6 +22,11 @@ struct ChatItem: Identifiable, Equatable {
 	/// Non-empty for a locally-shown queued message waiting for pi to consume it
 	/// ("steer" / "followup").
 	var pending: String = ""
+	/// Locally-originated optimistic bubble: "prompt" / "steer" / "followup"
+	/// (empty once the canonical transcript message has replaced it).
+	var localKind: String = ""
+	/// Delivery state of a local bubble: "sending" / "failed" / "" (delivered).
+	var sendState: String = ""
 }
 
 /// Parses pi history entries and session events into ChatItems.

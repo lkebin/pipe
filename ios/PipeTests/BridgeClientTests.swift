@@ -291,6 +291,71 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.map(\.text), ["go left"])
 	}
 
+	// MARK: - Optimistic send states + retry + reconnect resubscribe
+
+	func testSendPromptShowsSendingThenReplacedByMessageEnd() {
+		let c = BridgeClient()
+		c.testTransport = { _, done in done(nil) }
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.sendPrompt("hello")
+		XCTAssertEqual(c.chatItems.count, 1)
+		XCTAssertEqual(c.chatItems.first?.kind, .user)
+		XCTAssertEqual(c.chatItems.first?.text, "hello")
+		XCTAssertEqual(c.chatItems.first?.sendState, "sending")
+		XCTAssertEqual(c.chatItems.first?.localKind, "prompt")
+		// pi confirms via message_end → local bubble replaced, no duplicate.
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "message_end", "message": ["role": "user", "content": "hello"]]])
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.count, 1)
+		XCTAssertEqual(c.chatItems.first?.localKind, "")
+		XCTAssertEqual(c.chatItems.first?.sendState, "")
+	}
+
+	func testSendPromptOfflineMarksFailedAndRetryDoesNotDuplicate() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.sendPrompt("offline msg") // not connected → immediate failure
+		XCTAssertEqual(c.chatItems.first?.sendState, "failed")
+		let localId = c.chatItems.first!.id
+		c.retryLocal(localId) // still offline → failed again, same single bubble
+		XCTAssertEqual(c.chatItems.count, 1)
+		XCTAssertEqual(c.chatItems.first?.sendState, "failed")
+		// Reconnect: history already contains it (delivered before drop) → local dropped.
+		send(c, ["type": "hello_ack"])
+		replyHistory(c, session: "s1", entries: [userEntry("e1", "offline msg")])
+		XCTAssertEqual(c.chatItems.filter { !$0.localKind.isEmpty }.count, 0)
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.map(\.text), ["offline msg"])
+	}
+
+	func testHelloAckResubscribesOpenSessionAndRefetchesHistory() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		c.sentForTesting.removeAll()
+		send(c, ["type": "hello_ack"])
+		let open = c.sentForTesting.contains { ($0["type"] as? String) == "open_session"
+			&& ($0["sessionID"] as? String) == "s1" }
+		let hist = c.sentForTesting.contains { ($0["type"] as? String) == "get_history"
+			&& ($0["sessionID"] as? String) == "s1" }
+		XCTAssertTrue(open, "reconnect must re-subscribe the open session")
+		XCTAssertTrue(hist, "reconnect must refetch history")
+		XCTAssertEqual(c.state, .connected)
+	}
+
+	func testFailedLocalRemovedWhenMessageDeliveredLate() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.sendPrompt("late")
+		XCTAssertEqual(c.chatItems.first?.sendState, "failed")
+		send(c, ["type": "event", "sessionID": "s1", "event": [
+			"type": "message_end", "message": ["role": "user", "content": "late"]]])
+		XCTAssertEqual(c.chatItems.count, 1)
+		XCTAssertEqual(c.chatItems.first?.sendState, "")
+		XCTAssertEqual(c.chatItems.first?.text, "late")
+	}
+
 	func testPendingClearedWhenAgentSettlesAborted() {
 		let c = BridgeClient()
 		c.openSession("s1")

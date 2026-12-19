@@ -114,6 +114,7 @@ final class BridgeClient: ObservableObject {
 
 	private func handleConnectionFailure() {
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
+		markSendingFailed() // socket died before delivery was confirmed
 		failureCount += 1
 		if failureCount >= maxConnectFailures {
 			reconnectTimer?.invalidate(); reconnectTimer = nil
@@ -284,8 +285,12 @@ final class BridgeClient: ObservableObject {
 
 	func sendPrompt(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
-		// Do not append locally: the user message_end event renders it (avoids dup).
-		send(["type": "prompt", "sessionID": id, "message": text])
+		// Optimistic bubble: shows immediately (even on a slow network) with a
+		// "Sending…" state until pi confirms it via message_end.
+		let localId = "local-\(UUID().uuidString)"
+		chatItems.append(ChatItem(id: localId, kind: .user, text: text,
+								  localKind: "prompt", sendState: "sending"))
+		sendLocal(["type": "prompt", "sessionID": id, "message": text], localId: localId)
 	}
 
 	func compact(_ instructions: String = "") {
@@ -303,15 +308,78 @@ final class BridgeClient: ObservableObject {
 	func steer(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
 		// Show it right away at the bottom until pi delivers the real user message.
-		chatItems.append(ChatItem(id: "pending-\(UUID().uuidString)", kind: .user, text: text, pending: "steer"))
-		send(["type": "steer", "sessionID": id, "message": text])
+		let localId = "local-\(UUID().uuidString)"
+		chatItems.append(ChatItem(id: localId, kind: .user, text: text, pending: "steer",
+								  localKind: "steer", sendState: "sending"))
+		sendLocal(["type": "steer", "sessionID": id, "message": text], localId: localId)
 	}
 
 	/// Queue a message to be processed after the current agent run finishes.
 	func followUp(_ text: String) {
 		guard let id = currentSessionID, !text.isEmpty else { return }
-		chatItems.append(ChatItem(id: "pending-\(UUID().uuidString)", kind: .user, text: text, pending: "followup"))
-		send(["type": "followup", "sessionID": id, "message": text])
+		let localId = "local-\(UUID().uuidString)"
+		chatItems.append(ChatItem(id: localId, kind: .user, text: text, pending: "followup",
+								  localKind: "followup", sendState: "sending"))
+		sendLocal(["type": "followup", "sessionID": id, "message": text], localId: localId)
+	}
+
+	/// Re-send a failed local message (same bubble, back to "sending").
+	func retryLocal(_ localId: String) {
+		guard let idx = chatItems.firstIndex(where: { $0.id == localId }),
+			  let sid = currentSessionID, !chatItems[idx].text.isEmpty else { return }
+		let item = chatItems[idx]
+		chatItems[idx].sendState = "sending"
+		let type: String
+		if item.pending == "steer" || item.localKind == "steer" { type = "steer" }
+		else if item.pending == "followup" || item.localKind == "followup" { type = "followup" }
+		else { type = "prompt" }
+		sendLocal(["type": type, "sessionID": sid, "message": item.text], localId: localId)
+	}
+
+	private func markLocalFailed(_ localId: String) {
+		guard let idx = chatItems.firstIndex(where: { $0.id == localId }) else { return }
+		if !chatItems[idx].localKind.isEmpty { chatItems[idx].sendState = "failed" }
+	}
+
+	private func markSendingFailed() {
+		for i in chatItems.indices where !chatItems[i].localKind.isEmpty && chatItems[i].sendState == "sending" {
+			chatItems[i].sendState = "failed"
+		}
+	}
+
+	/// Record outbound messages (bounded) so unit tests can verify what was sent.
+	var sentForTesting: [[String: Any]] = []
+
+	private func recordSent(_ obj: [String: Any]) {
+		sentForTesting.append(obj)
+		if sentForTesting.count > 100 { sentForTesting.removeFirst(sentForTesting.count - 100) }
+	}
+
+	/// Test hook: replaces the WebSocket send path for locally-tracked messages.
+	var testTransport: ((String, @escaping (Error?) -> Void) -> Void)?
+
+	private func sendLocal(_ obj: [String: Any], localId: String) {
+		guard let data = try? JSONSerialization.data(withJSONObject: obj),
+			  let str = String(data: data, encoding: .utf8) else {
+			markLocalFailed(localId)
+			return
+		}
+		recordSent(obj)
+		if let transport = testTransport {
+			transport(str) { [weak self] error in
+				guard error != nil else { return }
+				Task { @MainActor in self?.markLocalFailed(localId) }
+			}
+			return
+		}
+		guard state == .connected, let t = task else {
+			markLocalFailed(localId)
+			return
+		}
+		t.send(.string(str)) { [weak self] error in
+			guard error != nil else { return }
+			Task { @MainActor in self?.markLocalFailed(localId) }
+		}
 	}
 
 	func abort() {
@@ -325,6 +393,7 @@ final class BridgeClient: ObservableObject {
 	}
 
 	private func send(_ obj: [String: Any]) {
+		recordSent(obj)
 		guard let data = try? JSONSerialization.data(withJSONObject: obj),
 			  let str = String(data: data, encoding: .utf8) else { return }
 		task?.send(.string(str)) { _ in }
@@ -359,8 +428,11 @@ final class BridgeClient: ObservableObject {
 			connectTimeoutTask?.cancel(); connectTimeoutTask = nil
 			saveCredentials()
 			refresh()
-			// Restore the open session after a reconnect.
+			// Restore the open session after a reconnect: subscriptions are
+			// per-connection on the bridge, so re-subscribe before refetching —
+			// otherwise live events for the open chat are silently lost.
 			if let id = currentSessionID {
+				send(["type": "open_session", "sessionID": id])
 				pendingHistory.removeAll()
 				requestHistory(id, mode: "replace")
 			}
@@ -398,7 +470,11 @@ final class BridgeClient: ObservableObject {
 					// message was delivered while the connection was down, so its
 					// live message_end was missed).
 					let delivered = Set(items.filter { $0.kind == .user }.map { $0.text })
-					let queued = chatItems.filter { !$0.pending.isEmpty && !delivered.contains($0.text) }
+					// Keep local bubbles (queued/sending/failed) unless the transcript
+					// already contains their message (delivered while disconnected).
+					let queued = chatItems.filter {
+						(!$0.localKind.isEmpty || !$0.pending.isEmpty) && !delivered.contains($0.text)
+					}
 					chatItems = items + queued
 				}
 			}
@@ -462,9 +538,9 @@ final class BridgeClient: ObservableObject {
 			if let msg = event["message"] as? [String: Any],
 			   let item = ChatParser.fromMessageEnd(msg) {
 				if item.kind == .user {
-					// A queued steer/followup message was delivered: replace its
-					// pending placeholder with the real transcript message.
-					if let idx = chatItems.firstIndex(where: { !$0.pending.isEmpty && $0.text == item.text }) {
+					// A local bubble (prompt / queued steer / follow-up) was confirmed:
+					// remove its placeholder so the canonical message renders instead.
+					if let idx = chatItems.firstIndex(where: { (!($0.localKind.isEmpty) || !$0.pending.isEmpty) && $0.text == item.text }) {
 						chatItems.remove(at: idx)
 					} else if let idx = chatItems.firstIndex(where: { !$0.pending.isEmpty }) {
 						chatItems.remove(at: idx)
