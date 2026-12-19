@@ -10,6 +10,8 @@ struct ChatView: View {
 		client.sessions.first(where: { $0.id == session.id }) ?? session
 	}
 	@State private var input = ""
+	@State private var showOfflineOverlay = false
+	@State private var offlineTask: Task<Void, Never>?
 	@State private var expanded: Set<String> = []
 	@State private var prependAnchor: String?
 	@State private var showSendMenu = false
@@ -46,6 +48,7 @@ struct ChatView: View {
 					}
 				}
 				.padding(12)
+				.blur(radius: showOfflineOverlay ? 2.5 : 0)
 				.background(
 					GeometryReader { geo in
 						Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
@@ -70,6 +73,9 @@ struct ChatView: View {
 				}
 			}
 		}
+		.overlay {
+			if showOfflineOverlay { offlineOverlay }
+		}
 		.safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
 		.navigationTitle("")
 		.navigationBarTitleDisplayMode(.inline)
@@ -83,8 +89,85 @@ struct ChatView: View {
 				}
 			}
 		}
-		.onAppear { client.openSession(session.id) }
-		.onDisappear { client.closeSession() }
+		.onAppear {
+			client.openSession(session.id)
+			refreshOfflineOverlay(for: client.state)
+		}
+		.onChange(of: client.state) { _, state in
+			refreshOfflineOverlay(for: state)
+		}
+		.onDisappear {
+			client.closeSession()
+			offlineTask?.cancel(); offlineTask = nil
+			showOfflineOverlay = false
+		}
+	}
+
+	/// Show the frosted reconnect overlay only if we stay offline past a short
+	/// grace period, so a quick blip doesn't flash the whole chat.
+	private func refreshOfflineOverlay(for state: BridgeClient.State) {
+		offlineTask?.cancel(); offlineTask = nil
+		if state == .connected {
+			if showOfflineOverlay {
+				withAnimation(.easeOut(duration: 0.2)) { showOfflineOverlay = false }
+			}
+			return
+		}
+		offlineTask = Task { @MainActor in
+			try? await Task.sleep(nanoseconds: 600_000_000)
+			guard !Task.isCancelled, client.state != .connected else { return }
+			if !showOfflineOverlay {
+				withAnimation(.easeInOut(duration: 0.2)) { showOfflineOverlay = true }
+			}
+		}
+	}
+
+	/// Frosted-glass layer over the transcript while the bridge is unreachable.
+	@ViewBuilder
+	private var offlineOverlay: some View {
+		ZStack {
+			Rectangle()
+				.fill(.ultraThinMaterial)
+				.contentShape(Rectangle())
+			VStack(spacing: 10) {
+				if case .failed(let msg) = client.state {
+					Image(systemName: "wifi.slash")
+						.font(.system(size: 30))
+						.foregroundStyle(.secondary)
+					Text("Connection lost")
+						.font(.headline)
+					Text(msg)
+						.font(.caption)
+						.foregroundStyle(.secondary)
+						.multilineTextAlignment(.center)
+					Button {
+						client.reconnectIfNeeded()
+					} label: {
+						Text("Retry").padding(.horizontal, 8)
+					}
+					.buttonStyle(.borderedProminent)
+					.accessibilityIdentifier("offlineRetry")
+					.padding(.top, 4)
+				} else {
+					ProgressView()
+					Text("Reconnecting…")
+						.font(.headline)
+					Text("\(client.host):\(client.port)")
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
+			}
+			.padding(.horizontal, 24)
+			.padding(.vertical, 20)
+			.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+			.overlay(
+				RoundedRectangle(cornerRadius: 18)
+					.stroke(Color.primary.opacity(0.08), lineWidth: 1)
+			)
+			.padding(24)
+		}
+		.accessibilityIdentifier("offlineOverlay")
+		.transition(.opacity)
 	}
 
 	@ViewBuilder
