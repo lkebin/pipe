@@ -278,6 +278,19 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.chatItems.last?.text, "later")
 	}
 
+	func testStalePendingDroppedWhenHistoryAlreadyContainsMessage() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.steer("go left")
+		// Reconnect while pi had already delivered the steer; the history page
+		// contains the real user message → the stale pending bubble must not stay.
+		send(c, ["type": "hello_ack"])
+		replyHistory(c, session: "s1", entries: [userEntry("e1", "go left")])
+		XCTAssertEqual(c.chatItems.filter { !$0.pending.isEmpty }.count, 0)
+		XCTAssertEqual(c.chatItems.filter { $0.kind == .user }.map(\.text), ["go left"])
+	}
+
 	func testPendingClearedWhenAgentSettlesAborted() {
 		let c = BridgeClient()
 		c.openSession("s1")

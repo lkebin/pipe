@@ -3,7 +3,18 @@ import SwiftUI
 struct ChatView: View {
 	@EnvironmentObject private var client: BridgeClient
 	let session: SessionInfo
+
+	/// The route captures a SessionInfo snapshot; prefer the live list entry so
+	/// renames (/name → meta → sessions broadcast) show up in the title at once.
+	private var liveSession: SessionInfo {
+		client.sessions.first(where: { $0.id == session.id }) ?? session
+	}
 	@State private var input = ""
+	@FocusState private var inputFocused: Bool
+	/// Bumped whenever input is cleared programmatically, so the TextField is
+	/// recreated. Setting `input = ""` alone leaves Chinese-IME marked text
+	/// visibly stuck in the field on device.
+	@State private var inputEpoch = 0
 	@State private var expanded: Set<String> = []
 	@State private var prependAnchor: String?
 	@State private var showSendMenu = false
@@ -70,8 +81,8 @@ struct ChatView: View {
 		.toolbar {
 			ToolbarItem(placement: .principal) {
 				VStack(spacing: 1) {
-					Text(session.title).font(.headline).lineLimit(1)
-					if let sub = session.subtitle {
+					Text(liveSession.title).font(.headline).lineLimit(1)
+					if let sub = liveSession.subtitle {
 						Text(sub).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
 					}
 				}
@@ -205,6 +216,16 @@ struct ChatView: View {
 		return Self.commands.filter { q == "/" || $0.cmd.hasPrefix(q) }
 	}
 
+	/// Clear the field, recreating the TextField if needed while keeping focus.
+	private func clearInput() {
+		let keepFocus = inputFocused
+		input = ""
+		inputEpoch += 1
+		if keepFocus {
+			DispatchQueue.main.async { inputFocused = true }
+		}
+	}
+
 	private func submit() {
 		let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
 		guard !text.isEmpty else { return }
@@ -219,11 +240,11 @@ struct ChatView: View {
 			case "/steer": client.steer(rest)
 			default: break
 			}
-			input = ""
+			clearInput()
 			return
 		}
 		if client.isRunning { client.steer(text) } else { client.sendPrompt(text) }
-		input = ""
+		clearInput()
 	}
 
 	private var commandBar: some View {
@@ -256,7 +277,8 @@ struct ChatView: View {
 		if text.hasPrefix("/") { submit(); return }
 		if client.isRunning {
 			guard !text.isEmpty else { return }
-			client.steer(text); input = ""
+			client.steer(text)
+			clearInput()
 		} else if !text.isEmpty {
 			submit()
 		}
@@ -268,11 +290,13 @@ struct ChatView: View {
 		return VStack(alignment: .leading, spacing: 0) {
 			if !text.isEmpty {
 				menuRow("Steer", systemImage: "arrow.turn.down.right") {
-					client.steer(text); input = ""
+					client.steer(text)
+					clearInput()
 				}
 				Divider()
 				menuRow("Follow up", systemImage: "text.append") {
-					client.followUp(text); input = ""
+					client.followUp(text)
+					clearInput()
 				}
 				Divider()
 			}
@@ -312,6 +336,8 @@ struct ChatView: View {
 					.padding(.vertical, 10)
 					.frame(minHeight: 44, alignment: .bottom)
 					.accessibilityIdentifier("chatInput")
+					.focused($inputFocused)
+					.id(inputEpoch)
 					.onSubmit(submit)
 				Image(systemName: "arrow.up.circle.fill")
 					.font(.system(size: 30))

@@ -393,8 +393,12 @@ final class BridgeClient: ObservableObject {
 				else {
 					discardPendingDelta()
 					// Keep locally-shown queued messages (steer/followup) at the bottom
-					// until pi actually delivers them.
-					let queued = chatItems.filter { !$0.pending.isEmpty }
+					// until pi actually delivers them — but drop any that already
+					// appear as user messages in the loaded transcript (e.g. the
+					// message was delivered while the connection was down, so its
+					// live message_end was missed).
+					let delivered = Set(items.filter { $0.kind == .user }.map { $0.text })
+					let queued = chatItems.filter { !$0.pending.isEmpty && !delivered.contains($0.text) }
 					chatItems = items + queued
 				}
 			}

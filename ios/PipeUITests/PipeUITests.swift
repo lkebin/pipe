@@ -74,6 +74,26 @@ final class PipeUITests: XCTestCase {
 		add(a)
 	}
 
+	func testRenameUpdatesChatTitle() throws {
+		let app = launchConnected()
+		openChat(app)
+		let input = app.textFields["chatInput"]
+		XCTAssertTrue(input.waitForExistence(timeout: 10))
+
+		input.tap()
+		input.typeText("/name uitest-renamed")
+		app.buttons["sendButton"].tap()
+		XCTAssertTrue(app.staticTexts["uitest-renamed"].waitForExistence(timeout: 10),
+					  "chat header should update live after /name")
+
+		// Restore the shared fixture name for the remaining tests.
+		input.tap()
+		input.typeText("/name uitest-session")
+		app.buttons["sendButton"].tap()
+		XCTAssertTrue(app.staticTexts["uitest-session"].waitForExistence(timeout: 10),
+					  "chat header should restore after /name")
+	}
+
 	func testBackShowsDiscovery() throws {
 		let app = launchConnected()
 		waitSessions(app)
