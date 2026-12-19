@@ -310,7 +310,11 @@ struct ChatView: View {
 			try data.write(to: url, options: .atomic)
 			// No SwiftUI state changes here: presenting over the chat keeps the
 			// transcript and scroll offset completely untouched.
-			QuickLook.present(url: url)
+			// Clean the temp file once the preview is dismissed so app tmp does
+			// not accumulate preview JPEGs.
+			QuickLook.present(url: url) {
+				try? FileManager.default.removeItem(at: url)
+			}
 		} catch {
 			// Fallback: no preview
 		}

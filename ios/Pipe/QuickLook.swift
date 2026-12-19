@@ -17,12 +17,22 @@ enum QuickLook {
 		let ql = ImagePreviewController(url: url, notifier: notifier)
 		let nav = PreviewNavController(rootViewController: ql)
 		nav.setNavigationBarHidden(true, animated: false)
-		// Transparent overlay bar: a visible Done button on top of the preview.
+		// Overlay close button (48pt hit target) on top of the preview.
 		let close = UIButton(type: .system)
-		close.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-		close.tintColor = .white
-		close.backgroundColor = UIColor.black.withAlphaComponent(0.45)
-		close.layer.cornerRadius = 18
+		let glyph = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold))
+		if #available(iOS 26.0, *) {
+			// Liquid Glass circular button (iOS 26/27 design language).
+			var config = UIButton.Configuration.glass()
+			config.image = glyph
+			config.baseForegroundColor = .white
+			config.cornerStyle = .capsule
+			close.configuration = config
+		} else {
+			close.setImage(glyph, for: .normal)
+			close.tintColor = .white
+			close.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+			close.layer.cornerRadius = 24
+		}
 		close.translatesAutoresizingMaskIntoConstraints = false
 		close.accessibilityLabel = "Done"
 		close.accessibilityIdentifier = "previewDone"
@@ -31,10 +41,10 @@ enum QuickLook {
 		}, for: .touchUpInside)
 		nav.view.addSubview(close)
 		NSLayoutConstraint.activate([
-			close.topAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.topAnchor, constant: 8),
+			close.topAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.topAnchor, constant: 10),
 			close.trailingAnchor.constraint(equalTo: nav.view.trailingAnchor, constant: -16),
-			close.widthAnchor.constraint(equalToConstant: 36),
-			close.heightAnchor.constraint(equalToConstant: 36),
+			close.widthAnchor.constraint(equalToConstant: 48),
+			close.heightAnchor.constraint(equalToConstant: 48),
 		])
 		// `.overFullScreen` keeps the presenting chat view in the hierarchy, so
 		// presenting/dismissing does not trigger ChatView.onDisappear/onAppear
