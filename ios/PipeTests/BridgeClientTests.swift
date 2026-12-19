@@ -367,6 +367,37 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertFalse(c.chatItems.contains { $0.id == "ui-prompt" })
 	}
 
+	// MARK: - MarkdownRenderer
+
+	func testMarkdownRendererBoldCodeAndNewlines() {
+		let attr = MarkdownRenderer.render("Hello **bold** and *italic* with `code`\nsecond line")
+		XCTAssertEqual(String(attr.characters), "Hello bold and italic with code\nsecond line")
+		var sawBold = false, sawItalic = false, sawCode = false
+		for run in attr.runs {
+			let intent = run.inlinePresentationIntent
+			if intent?.contains(.stronglyEmphasized) == true { sawBold = true }
+			if intent?.contains(.emphasized) == true { sawItalic = true }
+			if intent?.contains(.code) == true {
+				sawCode = true
+				XCTAssertEqual(run.font, .system(.body, design: .monospaced))
+			}
+		}
+		XCTAssertTrue(sawBold, "bold run should be marked stronglyEmphasized")
+		XCTAssertTrue(sawItalic, "italic run should be marked emphasized")
+		XCTAssertTrue(sawCode, "code run should be marked code")
+	}
+
+	func testMarkdownRendererLinkAndPlainFallback() {
+		let link = MarkdownRenderer.render("see [docs](https://example.com)")
+		XCTAssertEqual(String(link.characters), "see docs")
+		var sawLink = false
+		for run in link.runs where run.link != nil { sawLink = true }
+		XCTAssertTrue(sawLink, "link attribute should be present")
+		// Plain text without markdown passes through unchanged.
+		let plain = MarkdownRenderer.render("just text, 2 < 3")
+		XCTAssertEqual(String(plain.characters), "just text, 2 < 3")
+	}
+
 	// MARK: - ChatParser
 
 	func testChatParserHistoryStubs() {

@@ -116,7 +116,7 @@ struct ChatView: View {
 					thinkingRow(item)
 				}
 				if !item.text.isEmpty {
-					Text(item.text)
+					Text(MarkdownRenderer.render(item.text))
 						.padding(10)
 						.background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
 				}
