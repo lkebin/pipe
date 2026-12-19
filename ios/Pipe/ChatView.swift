@@ -96,26 +96,7 @@ struct ChatView: View {
 			// after delivery.
 			HStack(alignment: .bottom, spacing: 6) {
 				Spacer(minLength: 32)
-				if item.sendState == "failed" {
-					Button { client.retryLocal(item.id) } label: {
-						HStack(spacing: 3) {
-							Image(systemName: "exclamationmark.circle.fill")
-							Text(failedLabel(item))
-						}
-						.font(.caption2)
-						.foregroundStyle(.red)
-					}
-					.buttonStyle(.plain)
-					.accessibilityIdentifier("retryButton")
-				} else if !item.pending.isEmpty {
-					Text(item.pending == "steer" ? "Steer · queued" : "Follow up · queued")
-						.font(.caption2)
-						.foregroundStyle(.secondary)
-				} else if item.sendState == "sending" {
-					Text("Sending…")
-						.font(.caption2)
-						.foregroundStyle(.secondary)
-				}
+				userStatus(item)
 				Text(item.text)
 					.padding(10)
 					.background(Color.accentColor.opacity(item.pending.isEmpty ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 12))
@@ -147,11 +128,39 @@ struct ChatView: View {
 		}
 	}
 
+	/// Compact, iMessage-like delivery indicator to the left of a user bubble:
+	/// spinner while sending, kind icon while queued, red retry button on failure.
+	@ViewBuilder
+	private func userStatus(_ item: ChatItem) -> some View {
+		if item.sendState == "failed" {
+			Button { client.retryLocal(item.id) } label: {
+				Image(systemName: "exclamationmark.circle.fill")
+					.font(.system(size: 19))
+					.foregroundStyle(.red)
+					.frame(width: 24, height: 24)
+					.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.accessibilityLabel(failedLabel(item))
+			.accessibilityHint("Tap to retry")
+			.accessibilityIdentifier("retryButton")
+		} else if !item.pending.isEmpty {
+			Image(systemName: item.pending == "steer" ? "arrow.turn.down.right" : "text.append")
+				.font(.system(size: 12, weight: .semibold))
+				.foregroundStyle(.secondary)
+				.accessibilityLabel(item.pending == "steer" ? "Steer queued" : "Follow up queued")
+		} else if item.sendState == "sending" {
+			ProgressView()
+				.controlSize(.mini)
+				.accessibilityLabel("Sending")
+		}
+	}
+
 	private func failedLabel(_ item: ChatItem) -> String {
 		switch item.pending {
-		case "steer": return "Steer failed · Retry"
-		case "followup": return "Follow up failed · Retry"
-		default: return "Not delivered · Retry"
+		case "steer": return "Steer not delivered"
+		case "followup": return "Follow up not delivered"
+		default: return "Not delivered"
 		}
 	}
 
