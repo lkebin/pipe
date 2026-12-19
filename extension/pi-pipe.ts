@@ -362,7 +362,25 @@ export default function (pi: ExtensionAPI) {
 				if (!ctxRef) break;
 				log("compact requested");
 				try {
-					ctxRef.compact(msg.message ? { customInstructions: msg.message } : undefined);
+					const opts: any = msg.message ? { customInstructions: msg.message } : {};
+					// Compaction result carries an estimate; pi's getContextUsage() returns
+					// null until the next LLM response, so push the estimate explicitly.
+					opts.onComplete = (result: any) => {
+						try {
+							const est = typeof result?.estimatedTokensAfter === "number" ? result.estimatedTokensAfter : null;
+							if (est == null || !meta || !ctxRef) return;
+							const u = ctxRef.getContextUsage();
+							const cw = typeof u?.contextWindow === "number" ? u.contextWindow : 0;
+							if (cw <= 0) return;
+							send({
+								type: "usage",
+								sessionID: (meta as any).id,
+								usage: { tokens: est, contextWindow: cw, percent: (est / cw) * 100, estimated: true },
+							});
+						} catch { /* ignore */ }
+					};
+					opts.onError = (err: Error) => log("compact error:", String(err));
+					ctxRef.compact(opts);
 				} catch (e) {
 					log("compact failed:", String(e));
 				}
@@ -426,8 +444,12 @@ export default function (pi: ExtensionAPI) {
 			}
 			// Usage is persisted after the extension event — refresh on next tick.
 			const isAssistantEnd = name === "message_end" && (event as any)?.message?.role === "assistant";
-			if (isAssistantEnd || name === "agent_settled" || name === "session_compact" || name === "session_compact_failed") {
+			if (isAssistantEnd || name === "agent_settled") {
 				setTimeout(sendUsage, 0);
+			} else if (name === "session_compact" || name === "session_compact_failed") {
+				// Compaction entry is already persisted when this fires; send now so an
+				// optional onComplete estimate (iOS-triggered) can supersede it.
+				sendUsage();
 			}
 		});
 	}

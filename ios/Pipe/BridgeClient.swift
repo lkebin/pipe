@@ -27,6 +27,7 @@ struct UsageInfo: Decodable, Equatable {
 	var tokens: Int?
 	var contextWindow: Int
 	var percent: Double?
+	var estimated: Bool?
 }
 
 /// WebSocket client to pipe-bridge. M1: connect + list sessions.

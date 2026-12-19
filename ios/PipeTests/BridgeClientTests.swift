@@ -527,6 +527,11 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(c.usage?.contextWindow, 100000)
 		XCTAssertNil(c.usage?.tokens)
 		XCTAssertNil(c.usage?.percent)
+		// Estimated usage after iOS-triggered compaction.
+		send(c, ["type": "usage", "sessionID": "s1",
+		          "usage": ["tokens": 4200, "contextWindow": 100000, "percent": 4.2, "estimated": true]])
+		XCTAssertEqual(c.usage?.tokens, 4200)
+		XCTAssertEqual(c.usage?.estimated, true)
 	}
 
 	// MARK: - Images

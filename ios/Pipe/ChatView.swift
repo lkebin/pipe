@@ -77,7 +77,7 @@ struct ChatView: View {
 					}
 				}
 				.frame(width: 15, height: 15)
-				Text(pct != nil ? "\(Int((pct ?? 0).rounded()))%" : "—")
+				Text(pct != nil ? "\((u.estimated == true ? "~" : ""))\(Int((pct ?? 0).rounded()))%" : "—")
 					.font(.caption2.monospacedDigit())
 					.foregroundStyle(color)
 			}
@@ -95,9 +95,10 @@ struct ChatView: View {
 
 	private func usageSummary(_ u: UsageInfo) -> String {
 		if let tokens = u.tokens, let pct = u.percent {
-			return "\(Self.formatTokens(tokens)) of \(Self.formatTokens(u.contextWindow)) tokens, \(String(format: "%.1f", pct))%"
+			let prefix = u.estimated == true ? "Estimated " : ""
+			return "\(prefix)\(Self.formatTokens(tokens)) of \(Self.formatTokens(u.contextWindow)) tokens, \(String(format: "%.1f", pct))%"
 		}
-		return "Unknown, window \(Self.formatTokens(u.contextWindow)) tokens"
+		return "Updates after next reply, window \(Self.formatTokens(u.contextWindow)) tokens"
 	}
 
 	@ViewBuilder
@@ -105,15 +106,21 @@ struct ChatView: View {
 		VStack(alignment: .leading, spacing: 10) {
 			Text("Context Usage").font(.headline)
 			if let tokens = u.tokens, let pct = u.percent {
-				Text("\(Self.formatTokens(tokens)) / \(Self.formatTokens(u.contextWindow)) tokens")
+				let approx = u.estimated == true
+				Text("\(approx ? "~" : "")\(Self.formatTokens(tokens)) / \(Self.formatTokens(u.contextWindow)) tokens")
 					.font(.callout.monospacedDigit())
 				Text(String(format: "%.1f%% used", pct))
 					.font(.caption)
 					.foregroundStyle(.secondary)
 				ProgressView(value: min(max(pct / 100.0, 0), 1))
 					.tint(usageColor(u))
+				if approx {
+					Text("Estimated after compaction; exact usage refreshes on the next reply")
+						.font(.caption2)
+						.foregroundStyle(.secondary)
+				}
 			} else {
-				Text("Usage unknown until the next response")
+				Text("Usage updates after the next reply")
 					.font(.caption)
 					.foregroundStyle(.secondary)
 				Text("Context window: \(Self.formatTokens(u.contextWindow)) tokens")
