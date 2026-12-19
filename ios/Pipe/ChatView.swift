@@ -91,34 +91,35 @@ struct ChatView: View {
 	private func bubble(_ item: ChatItem) -> some View {
 		switch item.kind {
 		case .user:
-			HStack {
-				Spacer(minLength: 40)
-				VStack(alignment: .trailing, spacing: 2) {
-					if item.sendState == "failed" {
-						Button { client.retryLocal(item.id) } label: {
-							HStack(spacing: 3) {
-								Image(systemName: "exclamationmark.circle.fill")
-								Text(failedLabel(item))
-							}
-							.font(.caption2)
-							.foregroundStyle(.red)
+			// Status sits to the LEFT of the bubble (bottom-aligned), so it
+			// never changes the bubble's height / scroll position when it clears
+			// after delivery.
+			HStack(alignment: .bottom, spacing: 6) {
+				Spacer(minLength: 32)
+				if item.sendState == "failed" {
+					Button { client.retryLocal(item.id) } label: {
+						HStack(spacing: 3) {
+							Image(systemName: "exclamationmark.circle.fill")
+							Text(failedLabel(item))
 						}
-						.buttonStyle(.plain)
-						.accessibilityIdentifier("retryButton")
-					} else if !item.pending.isEmpty {
-						Text(item.pending == "steer" ? "Steer · queued" : "Follow up · queued")
-							.font(.caption2)
-							.foregroundStyle(.secondary)
-					} else if item.sendState == "sending" {
-						Text("Sending…")
-							.font(.caption2)
-							.foregroundStyle(.secondary)
+						.font(.caption2)
+						.foregroundStyle(.red)
 					}
-					Text(item.text)
-						.padding(10)
-						.background(Color.accentColor.opacity(item.pending.isEmpty ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 12))
-						.opacity(item.pending.isEmpty ? 1 : 0.75)
+					.buttonStyle(.plain)
+					.accessibilityIdentifier("retryButton")
+				} else if !item.pending.isEmpty {
+					Text(item.pending == "steer" ? "Steer · queued" : "Follow up · queued")
+						.font(.caption2)
+						.foregroundStyle(.secondary)
+				} else if item.sendState == "sending" {
+					Text("Sending…")
+						.font(.caption2)
+						.foregroundStyle(.secondary)
 				}
+				Text(item.text)
+					.padding(10)
+					.background(Color.accentColor.opacity(item.pending.isEmpty ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 12))
+					.opacity(item.pending.isEmpty ? 1 : 0.75)
 			}
 		case .assistant:
 			VStack(alignment: .leading, spacing: 6) {
@@ -148,9 +149,9 @@ struct ChatView: View {
 
 	private func failedLabel(_ item: ChatItem) -> String {
 		switch item.pending {
-		case "steer": return "Steer not delivered · Tap to retry"
-		case "followup": return "Follow up not delivered · Tap to retry"
-		default: return "Not delivered · Tap to retry"
+		case "steer": return "Steer failed · Retry"
+		case "followup": return "Follow up failed · Retry"
+		default: return "Not delivered · Retry"
 		}
 	}
 
@@ -355,6 +356,7 @@ struct ChatView: View {
 				ChatInputView(text: $input)
 					.padding(.leading, 16)
 					.padding(.trailing, 52)
+					.animation(.easeInOut(duration: 0.12), value: input)
 				Image(systemName: "arrow.up.circle.fill")
 					.font(.system(size: 30))
 					.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))

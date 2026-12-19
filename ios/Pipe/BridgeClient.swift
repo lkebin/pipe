@@ -537,11 +537,18 @@ final class BridgeClient: ObservableObject {
 			   let item = ChatParser.fromMessageEnd(msg) {
 				if item.kind == .user {
 					// A local bubble (prompt / queued steer / follow-up) was confirmed:
-					// remove its placeholder so the canonical message renders instead.
-					if let idx = chatItems.firstIndex(where: { (!($0.localKind.isEmpty) || !$0.pending.isEmpty) && $0.text == item.text }) {
-						chatItems.remove(at: idx)
-					} else if let idx = chatItems.firstIndex(where: { !$0.pending.isEmpty }) {
-						chatItems.remove(at: idx)
+					// flip it to delivered IN PLACE (same id / same row) so the chat
+					// layout doesn't jump on send.
+					let exact = chatItems.firstIndex(where: {
+						(!$0.localKind.isEmpty || !$0.pending.isEmpty) && $0.text == item.text
+					})
+					let fallback = exact ?? chatItems.firstIndex(where: { !$0.pending.isEmpty })
+					if let idx = fallback {
+						chatItems[idx].pending = ""
+						chatItems[idx].localKind = ""
+						chatItems[idx].sendState = ""
+						if chatItems[idx].text != item.text { chatItems[idx].text = item.text }
+						return
 					}
 				}
 				// Replace a streaming placeholder or append.
