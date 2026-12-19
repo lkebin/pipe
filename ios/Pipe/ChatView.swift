@@ -167,15 +167,8 @@ struct ChatView: View {
 						.foregroundStyle(.secondary)
 				}
 			}
-			.padding(.horizontal, 24)
-			.padding(.vertical, 20)
-			.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-			.overlay(
-				RoundedRectangle(cornerRadius: 18)
-					.stroke(Color.primary.opacity(0.08), lineWidth: 1)
-			)
-			.fixedSize(horizontal: false, vertical: true)
-			.padding(24)
+			.padding(.horizontal, 32)
+			.multilineTextAlignment(.center)
 		}
 		.accessibilityIdentifier("offlineOverlay")
 	}
