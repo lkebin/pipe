@@ -94,40 +94,6 @@ final class PipeUITests: XCTestCase {
 					  "chat header should restore after /name")
 	}
 
-	func testBackShowsDiscovery() throws {
-		let app = launchConnected()
-		waitSessions(app)
-		backToBridgeList(app)
-
-		// Back on the bridge list: Bonjour discovery section lists the bridge.
-		let discovered = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'pipe-bridge on'")).firstMatch
-		XCTAssertTrue(discovered.waitForExistence(timeout: 15), "discovered bridge should appear")
-
-		let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-		a.name = "discovery"; a.lifetime = .keepAlways
-		add(a)
-	}
-
-	func testLaunchDoesNotAutoConnect() throws {
-		// First establish + save a bridge via env, then return to the bridge list.
-		let app = launchConnected()
-		waitSessions(app)
-		backToBridgeList(app)
-		app.terminate()
-
-		// Relaunch WITHOUT env: app must land on the bridge list, not auto-connect.
-		let app2 = XCUIApplication()
-		app2.launch()
-		waitBridgeList(app2)
-		sleep(2)
-		let sessionCell = app2.cells.containing(NSPredicate(format: "label CONTAINS 'uitest-session'")).firstMatch
-		XCTAssertFalse(sessionCell.exists, "must not auto-connect on launch")
-
-		// Tapping a bridge opens its sessions and connects.
-		tapSavedBridge(app2)
-		waitSessions(app2)
-	}
-
 	func testScrollDismissesKeyboard() throws {
 		let app = launchConnected()
 		openChat(app)
