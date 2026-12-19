@@ -36,7 +36,11 @@ enum QuickLook {
 			close.widthAnchor.constraint(equalToConstant: 36),
 			close.heightAnchor.constraint(equalToConstant: 36),
 		])
-		nav.modalPresentationStyle = .fullScreen
+		// `.overFullScreen` keeps the presenting chat view in the hierarchy, so
+		// presenting/dismissing does not trigger ChatView.onDisappear/onAppear
+		// (which would close/reopen the session and lose the scroll position).
+		nav.modalPresentationStyle = .overFullScreen
+		nav.view.backgroundColor = .black
 		top.present(nav, animated: true) {
 			// QLPreviewController adds its own content view late — keep the
 			// overlay button on top so it receives touches.

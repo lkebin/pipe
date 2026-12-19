@@ -16,8 +16,6 @@ struct ChatView: View {
 	@State private var expanded: Set<String> = []
 	@State private var prependAnchor: String?
 	@State private var showSendMenu = false
-	@State private var restoreScrollAnchor: String?
-	@State private var restoreScrollTick = 0
 	@State private var pickedItems: [PhotosPickerItem] = []
 	@State private var pendingImages: [PendingImage] = []
 
@@ -82,17 +80,6 @@ struct ChatView: View {
 					prependAnchor = nil
 					if client.chatItems.contains(where: { $0.id == anchor }) {
 						proxy.scrollTo(anchor, anchor: .top)
-					}
-				}
-				.onChange(of: restoreScrollTick) { _, _ in
-					// Quick Look dismissed: restore the reading position around the
-					// image's message instead of snapping back to the bottom.
-					guard let anchor = restoreScrollAnchor else { return }
-					restoreScrollAnchor = nil
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-						if client.chatItems.contains(where: { $0.id == anchor }) {
-							proxy.scrollTo(anchor, anchor: .center)
-						}
 					}
 				}
 			}
@@ -207,7 +194,7 @@ struct ChatView: View {
 				userStatus(item)
 				VStack(alignment: .trailing, spacing: 4) {
 					ForEach(item.images) { img in
-						imageView(img, maxWidth: 240, alignment: .trailing, itemId: item.id)
+						imageView(img, maxWidth: 240, alignment: .trailing)
 							.opacity(item.pending.isEmpty ? 1 : 0.8)
 					}
 					if !item.text.isEmpty {
@@ -226,7 +213,7 @@ struct ChatView: View {
 				if !item.images.isEmpty || !item.text.isEmpty {
 					VStack(alignment: .leading, spacing: 4) {
 						ForEach(item.images) { img in
-							imageView(img, itemId: item.id)
+							imageView(img)
 						}
 						if !item.text.isEmpty {
 							Text(MarkdownRenderer.render(item.text))
@@ -283,7 +270,7 @@ struct ChatView: View {
 	/// (tool rows / assistant), capped by `maxHeight` while preserving aspect.
 	@ViewBuilder
 	private func imageView(_ img: ChatImage, maxWidth: CGFloat? = nil, maxHeight: CGFloat = 280,
-						   alignment: HorizontalAlignment = .leading, itemId: String = "") -> some View {
+						   alignment: HorizontalAlignment = .leading) -> some View {
 		if let ui = img.image {
 			Image(uiImage: ui)
 				.resizable()
@@ -292,7 +279,7 @@ struct ChatView: View {
 					   alignment: Alignment(horizontal: alignment, vertical: .center))
 				.clipShape(RoundedRectangle(cornerRadius: 12))
 				.contentShape(Rectangle())
-				.onTapGesture { openImagePreview(img, itemId: itemId) }
+				.onTapGesture { openImagePreview(img) }
 				.accessibilityLabel("Image attachment")
 				.accessibilityIdentifier("chatImage")
 		} else if img.failed {
@@ -315,18 +302,15 @@ struct ChatView: View {
 		}
 	}
 
-	private func openImagePreview(_ img: ChatImage, itemId: String) {
+	private func openImagePreview(_ img: ChatImage) {
 		guard let ui = img.image, let data = ui.jpegData(compressionQuality: 0.92) else { return }
 		let safe = img.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("pipe-preview-\(safe).jpg")
 		do {
 			try data.write(to: url, options: .atomic)
-			QuickLook.present(url: url) {
-				if !itemId.isEmpty {
-					restoreScrollAnchor = itemId
-					restoreScrollTick += 1
-				}
-			}
+			// No SwiftUI state changes here: presenting over the chat keeps the
+			// transcript and scroll offset completely untouched.
+			QuickLook.present(url: url)
 		} catch {
 			// Fallback: no preview
 		}
@@ -418,7 +402,7 @@ struct ChatView: View {
 						.foregroundStyle(item.toolError ? .red : .secondary)
 				}
 				ForEach(item.images) { img in
-					imageView(img, itemId: item.id)
+					imageView(img)
 				}
 			}
 		}
