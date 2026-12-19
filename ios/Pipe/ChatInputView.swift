@@ -23,11 +23,27 @@ struct ChatInputView: UIViewRepresentable {
 		tv.isScrollEnabled = false
 		tv.accessibilityIdentifier = "chatInput"
 		tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+		// Placeholder drawn in the same UIKit coordinate space as the text so
+		// it lines up exactly with the caret (a SwiftUI overlay drifted).
+		let ph = UILabel()
+		ph.text = "Message…"
+		ph.font = tv.font
+		ph.adjustsFontForContentSizeCategory = true
+		ph.textColor = .secondaryLabel
+		ph.translatesAutoresizingMaskIntoConstraints = false
+		ph.isAccessibilityElement = false
+		tv.addSubview(ph)
+		NSLayoutConstraint.activate([
+			ph.leadingAnchor.constraint(equalTo: tv.leadingAnchor),
+			ph.topAnchor.constraint(equalTo: tv.topAnchor, constant: 11),
+		])
+		context.coordinator.placeholder = ph
 		return tv
 	}
 
 	func updateUIView(_ tv: UITextView, context: Context) {
 		context.coordinator.parent = self
+		context.coordinator.placeholder?.isHidden = !tv.text.isEmpty
 		guard tv.text != text else { return }
 		if tv.markedTextRange != nil { tv.unmarkText() }
 		tv.text = text
@@ -50,7 +66,10 @@ struct ChatInputView: UIViewRepresentable {
 		var parent: ChatInputView
 		init(_ parent: ChatInputView) { self.parent = parent }
 
+		weak var placeholder: UILabel?
+
 		func textViewDidChange(_ textView: UITextView) {
+			placeholder?.isHidden = !textView.text.isEmpty
 			if parent.text != textView.text { parent.text = textView.text }
 		}
 	}

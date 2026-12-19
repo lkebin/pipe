@@ -352,18 +352,9 @@ struct ChatView: View {
 		VStack(spacing: 6) {
 			if input.hasPrefix("/") { commandBar }
 			ZStack(alignment: .bottomTrailing) {
-				ZStack(alignment: .topLeading) {
-					if input.isEmpty {
-						Text("Message…")
-							.font(.body)
-							.foregroundStyle(.secondary)
-							.padding(.top, 11)
-							.allowsHitTesting(false)
-					}
-					ChatInputView(text: $input)
-						.padding(.leading, 16)
-						.padding(.trailing, 52)
-				}
+				ChatInputView(text: $input)
+					.padding(.leading, 16)
+					.padding(.trailing, 52)
 				Image(systemName: "arrow.up.circle.fill")
 					.font(.system(size: 30))
 					.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))
