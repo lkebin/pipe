@@ -39,8 +39,8 @@ final class BridgeClient: ObservableObject {
 	@Published var chatItems: [ChatItem] = []
 	@Published var isRunning = false
 	@Published var histHasMore = false
+	@Published var histLoading = false
 	private var histBefore: String?
-	private var histLoading = false
 	var pendingHistory: [String: (session: String, mode: String)] = [:]
 	private var imageFetchRequested: Set<String> = []
 	private var visibleItemIDs: Set<String> = []

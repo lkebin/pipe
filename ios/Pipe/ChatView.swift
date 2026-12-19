@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct ChatView: View {
 	@EnvironmentObject private var client: BridgeClient
@@ -18,6 +19,9 @@ struct ChatView: View {
 	@State private var showSendMenu = false
 	@State private var pickedItems: [PhotosPickerItem] = []
 	@State private var pendingImages: [PendingImage] = []
+	@State private var showAttachmentDialog = false
+	@State private var showPhotosPicker = false
+	@State private var showFileImporter = false
 
 	private struct PendingImage: Identifiable {
 		let id = UUID()
@@ -45,7 +49,7 @@ struct ChatView: View {
 					// LazyVStack recycles off-screen rows; image bitmaps are loaded
 					// and released via row visibility (itemBecameVisible/Invisible).
 					LazyVStack(alignment: .leading, spacing: 10) {
-						if client.histHasMore {
+						if client.histLoading {
 							HStack(spacing: 6) {
 								Spacer()
 								ProgressView().controlSize(.small)
@@ -74,9 +78,10 @@ struct ChatView: View {
 				// and content growth (streaming) stays pinned at the bottom.
 				.defaultScrollAnchor(.bottom)
 				.onPreferenceChange(TopOffsetKey.self) { minY in
-					// Near the top of the transcript → fetch the previous page.
+					// Fallback for iOS 17: near the top of the transcript → fetch older.
 					if minY > -400 { requestOlder() }
 				}
+				.modifier(NearTopLoader { requestOlder() })
 				.onChange(of: client.chatItems.count) { old, new in
 					// Keep the reading position when older messages are prepended.
 					guard new > old, let anchor = prependAnchor else { return }
@@ -537,17 +542,32 @@ struct ChatView: View {
 		.foregroundStyle(destructive ? Color.red : Color.primary)
 	}
 
+	private func appendPrepared(_ data: Data) {
+		guard pendingImages.count < 4, let prepared = ImageUtil.prepareUpload(data: data) else { return }
+		let thumb = ImageUtil.scale(prepared.image, maxPixel: 240)
+		pendingImages.append(PendingImage(thumb: thumb, data: prepared.jpeg))
+	}
+
 	private func loadPicked(_ items: [PhotosPickerItem]) {
 		guard !items.isEmpty else { return }
 		pickedItems = []
 		Task { @MainActor in
 			for item in items {
 				guard pendingImages.count < 4 else { break }
-				guard let data = try? await item.loadTransferable(type: Data.self),
-					  let prepared = ImageUtil.prepareUpload(data: data) else { continue }
+				guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+				appendPrepared(data)
+			}
+		}
+	}
+
+	private func loadFiles(_ urls: [URL]) {
+		Task { @MainActor in
+			for url in urls {
 				guard pendingImages.count < 4 else { break }
-				let thumb = ImageUtil.scale(prepared.image, maxPixel: 240)
-				pendingImages.append(PendingImage(thumb: thumb, data: prepared.jpeg))
+				let scoped = url.startAccessingSecurityScopedResource()
+				defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+				guard let data = try? Data(contentsOf: url) else { continue }
+				appendPrepared(data)
 			}
 		}
 	}
@@ -592,17 +612,19 @@ struct ChatView: View {
 					.padding(.trailing, 52)
 					.animation(.easeInOut(duration: 0.12), value: input)
 					.overlay(alignment: .bottomLeading) {
-						PhotosPicker(selection: $pickedItems, maxSelectionCount: 4, matching: .images) {
-							Image(systemName: "photo.on.rectangle")
-								.font(.system(size: 22))
+						Button {
+							showAttachmentDialog = true
+						} label: {
+							Image(systemName: "plus")
+								.font(.system(size: 22, weight: .medium))
 								.foregroundStyle(pendingImages.count >= 4 ? Color.secondary.opacity(0.4) : Color.secondary)
 								.frame(width: 44, height: 44)
 								.contentShape(Rectangle())
 						}
 						.buttonStyle(.plain)
 						.disabled(pendingImages.count >= 4)
-						.accessibilityLabel("Add photo")
-						.accessibilityIdentifier("pickImageButton")
+						.accessibilityLabel("Add attachment")
+						.accessibilityIdentifier("addAttachmentButton")
 						.padding(.leading, 2)
 					}
 				Image(systemName: "arrow.up.circle.fill")
@@ -638,8 +660,35 @@ struct ChatView: View {
 			.padding(.horizontal, 12)
 			.padding(.vertical, 8)
 		}
+		.confirmationDialog("Add attachment", isPresented: $showAttachmentDialog, titleVisibility: .hidden) {
+			Button("Photo Library") { showPhotosPicker = true }
+			Button("Files") { showFileImporter = true }
+			Button("Cancel", role: .cancel) {}
+		}
+		.photosPicker(isPresented: $showPhotosPicker, selection: $pickedItems, maxSelectionCount: 4, matching: .images)
+		.fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+			if case .success(let urls) = result { loadFiles(urls) }
+		}
 		.onChange(of: pickedItems) { _, items in
 			loadPicked(items)
+		}
+	}
+}
+
+/// iOS 18+: reliable near-top detection for LazyVStack content (the geometry
+/// preference background does not update while scrolling with lazy rows).
+private struct NearTopLoader: ViewModifier {
+	let action: () -> Void
+
+	func body(content: Content) -> some View {
+		if #available(iOS 18.0, *) {
+			content.onScrollGeometryChange(for: Bool.self) { geo in
+				geo.contentOffset.y + geo.contentInsets.top < 320
+			} action: { _, near in
+				if near { action() }
+			}
+		} else {
+			content
 		}
 	}
 }
