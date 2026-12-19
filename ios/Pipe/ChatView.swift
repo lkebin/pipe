@@ -30,51 +30,55 @@ struct ChatView: View {
 		// Scroll content fills the screen; the input bar floats over it (iMessage
 		// style). safeAreaInset keeps content clear of the bar automatically —
 		// including when the field grows to multiple lines.
-		ScrollViewReader { proxy in
-			ScrollView {
-				// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
-				// above the final bubble's measured height (half-clipped last message).
-				VStack(alignment: .leading, spacing: 10) {
-					if client.histHasMore {
-						HStack(spacing: 6) {
-							Spacer()
-							ProgressView().controlSize(.small)
-							Text("Loading older…").font(.caption).foregroundStyle(.secondary)
-							Spacer()
+		ZStack {
+			ScrollViewReader { proxy in
+				ScrollView {
+					// Non-lazy VStack: LazyVStack's estimated heights made scrollTo land
+					// above the final bubble's measured height (half-clipped last message).
+					VStack(alignment: .leading, spacing: 10) {
+						if client.histHasMore {
+							HStack(spacing: 6) {
+								Spacer()
+								ProgressView().controlSize(.small)
+								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
+								Spacer()
+							}
+						}
+						ForEach(client.chatItems) { item in
+							bubble(item).id(item.id)
 						}
 					}
-					ForEach(client.chatItems) { item in
-						bubble(item).id(item.id)
+					.padding(12)
+					.blur(radius: showOfflineOverlay ? 2.5 : 0)
+					.background(
+						GeometryReader { geo in
+							Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
+						}
+					)
+				}
+				.coordinateSpace(name: "chat")
+				.scrollDismissesKeyboard(.immediately)
+				// Layout anchored to the bottom: initial position is the latest message
+				// and content growth (streaming) stays pinned at the bottom.
+				.defaultScrollAnchor(.bottom)
+				.onPreferenceChange(TopOffsetKey.self) { minY in
+					// Near the top of the transcript → fetch the previous page.
+					if minY > -400 { requestOlder() }
+				}
+				.onChange(of: client.chatItems.count) { old, new in
+					// Keep the reading position when older messages are prepended.
+					guard new > old, let anchor = prependAnchor else { return }
+					prependAnchor = nil
+					if client.chatItems.contains(where: { $0.id == anchor }) {
+						proxy.scrollTo(anchor, anchor: .top)
 					}
 				}
-				.padding(12)
-				.blur(radius: showOfflineOverlay ? 2.5 : 0)
-				.background(
-					GeometryReader { geo in
-						Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
-					}
-				)
 			}
-			.coordinateSpace(name: "chat")
-			.scrollDismissesKeyboard(.immediately)
-			// Layout anchored to the bottom: initial position is the latest message
-			// and content growth (streaming) stays pinned at the bottom.
-			.defaultScrollAnchor(.bottom)
-			.onPreferenceChange(TopOffsetKey.self) { minY in
-				// Near the top of the transcript → fetch the previous page.
-				if minY > -400 { requestOlder() }
+			if showOfflineOverlay {
+				offlineOverlay
+					.frame(maxWidth: .infinity, maxHeight: .infinity)
+					.transition(.opacity)
 			}
-			.onChange(of: client.chatItems.count) { old, new in
-				// Keep the reading position when older messages are prepended.
-				guard new > old, let anchor = prependAnchor else { return }
-				prependAnchor = nil
-				if client.chatItems.contains(where: { $0.id == anchor }) {
-					proxy.scrollTo(anchor, anchor: .top)
-				}
-			}
-		}
-		.overlay {
-			if showOfflineOverlay { offlineOverlay }
 		}
 		.safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
 		.navigationTitle("")
@@ -136,6 +140,7 @@ struct ChatView: View {
 						.foregroundStyle(.secondary)
 					Text("Connection lost")
 						.font(.headline)
+						.lineLimit(1)
 					Text(msg)
 						.font(.caption)
 						.foregroundStyle(.secondary)
@@ -143,7 +148,11 @@ struct ChatView: View {
 					Button {
 						client.reconnectIfNeeded()
 					} label: {
-						Text("Retry").padding(.horizontal, 8)
+						Text("Retry")
+							.font(.body.weight(.semibold))
+							.fixedSize()
+							.padding(.horizontal, 12)
+							.padding(.vertical, 2)
 					}
 					.buttonStyle(.borderedProminent)
 					.accessibilityIdentifier("offlineRetry")
@@ -152,6 +161,7 @@ struct ChatView: View {
 					ProgressView()
 					Text("Reconnecting…")
 						.font(.headline)
+						.lineLimit(1)
 					Text("\(client.host):\(client.port)")
 						.font(.caption)
 						.foregroundStyle(.secondary)
@@ -164,10 +174,10 @@ struct ChatView: View {
 				RoundedRectangle(cornerRadius: 18)
 					.stroke(Color.primary.opacity(0.08), lineWidth: 1)
 			)
+			.fixedSize(horizontal: false, vertical: true)
 			.padding(24)
 		}
 		.accessibilityIdentifier("offlineOverlay")
-		.transition(.opacity)
 	}
 
 	@ViewBuilder
