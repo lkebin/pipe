@@ -19,9 +19,25 @@ struct ChatView: View {
 	@State private var showSendMenu = false
 	@State private var pickedItems: [PhotosPickerItem] = []
 	@State private var pendingImages: [PendingImage] = []
-	@State private var showAttachmentDialog = false
 	@State private var showPhotosPicker = false
 	@State private var showFileImporter = false
+	@State private var showScrollToBottom = false
+	@State private var visibleIDs: Set<String> = []
+	@State private var viewportHeight: CGFloat = 800
+
+	private static let bottomAnchorID = "chat-bottom-anchor"
+
+	private struct ItemFrameKey: PreferenceKey {
+		static var defaultValue: [String: CGRect] = [:]
+		static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+			value.merge(nextValue()) { _, new in new }
+		}
+	}
+
+	private struct ViewportHeightKey: PreferenceKey {
+		static var defaultValue: CGFloat = 0
+		static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+	}
 
 	private struct PendingImage: Identifiable {
 		let id = UUID()
@@ -39,6 +55,24 @@ struct ChatView: View {
 		if client.loadOlder() { prependAnchor = anchor }
 	}
 
+	/// Load/release decoded image bitmaps based on which rows are near the viewport.
+	private func updateVisibleItems(_ frames: [String: CGRect]) {
+		let buffer: CGFloat = 250
+		let top = -buffer
+		let bottom = viewportHeight + buffer
+		var nowVisible: Set<String> = []
+		for (id, rect) in frames where rect.maxY > top && rect.minY < bottom {
+			nowVisible.insert(id)
+		}
+		// Only act when the set changes — avoid churn during small scrolls.
+		guard nowVisible != visibleIDs else { return }
+		let appeared = nowVisible.subtracting(visibleIDs)
+		let disappeared = visibleIDs.subtracting(nowVisible)
+		visibleIDs = nowVisible
+		for id in disappeared { client.itemBecameInvisible(id) }
+		for id in appeared { client.itemBecameVisible(id) }
+	}
+
 	var body: some View {
 		// Scroll content fills the screen; the input bar floats over it (iMessage
 		// style). safeAreaInset keeps content clear of the bar automatically —
@@ -46,9 +80,9 @@ struct ChatView: View {
 		ZStack {
 			ScrollViewReader { proxy in
 				ScrollView {
-					// LazyVStack recycles off-screen rows; image bitmaps are loaded
-					// and released via row visibility (itemBecameVisible/Invisible).
-					LazyVStack(alignment: .leading, spacing: 10) {
+					// Non-lazy VStack keeps scrollTo / prepend anchoring reliable;
+					// image bitmap loading is driven by per-row frame visibility.
+					VStack(alignment: .leading, spacing: 10) {
 						if client.histLoading {
 							HStack(spacing: 6) {
 								Spacer()
@@ -56,13 +90,37 @@ struct ChatView: View {
 								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
 								Spacer()
 							}
+						} else if client.histHasMore {
+							Button { requestOlder() } label: {
+								HStack(spacing: 4) {
+									Image(systemName: "chevron.up")
+									Text("Load earlier messages")
+								}
+								.font(.caption)
+								.foregroundStyle(.secondary)
+								.frame(maxWidth: .infinity)
+								.padding(.vertical, 6)
+								.contentShape(Rectangle())
+							}
+							.buttonStyle(.plain)
+							.accessibilityIdentifier("loadEarlierButton")
 						}
 						ForEach(client.chatItems) { item in
 							bubble(item)
 								.id(item.id)
-								.onAppear { client.itemBecameVisible(item.id) }
-								.onDisappear { client.itemBecameInvisible(item.id) }
+								.background(
+									GeometryReader { geo in
+										Color.clear.preference(
+											key: ItemFrameKey.self,
+											value: [item.id: geo.frame(in: .named("chat"))]
+										)
+									}
+								)
 						}
+						Color.clear.frame(height: 1).id(Self.bottomAnchorID)
+					}
+					.onPreferenceChange(ItemFrameKey.self) { frames in
+						updateVisibleItems(frames)
 					}
 					.padding(12)
 					.blur(radius: showOfflineOverlay ? 2.5 : 0)
@@ -81,7 +139,42 @@ struct ChatView: View {
 					// Fallback for iOS 17: near the top of the transcript → fetch older.
 					if minY > -400 { requestOlder() }
 				}
+				.background(
+					GeometryReader { geo in
+						Color.clear.preference(key: ViewportHeightKey.self, value: geo.size.height)
+					}
+				)
+				.onPreferenceChange(ViewportHeightKey.self) { h in
+					if h > 0 { viewportHeight = h }
+				}
 				.modifier(NearTopLoader { requestOlder() })
+				.modifier(ScrollEdgeReporter { atBottom in
+					if showScrollToBottom == atBottom {
+						withAnimation(.easeInOut(duration: 0.15)) { showScrollToBottom = !atBottom }
+					}
+				})
+				.overlay(alignment: .bottomTrailing) {
+					if showScrollToBottom && !client.chatItems.isEmpty {
+						Button {
+							withAnimation(.easeOut(duration: 0.2)) {
+								proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+							}
+						} label: {
+							Image(systemName: "arrow.down")
+								.font(.system(size: 16, weight: .semibold))
+								.foregroundStyle(.primary)
+								.frame(width: 44, height: 44)
+								.contentShape(Circle())
+						}
+						.buttonStyle(.plain)
+						.liquidGlass(in: .circle)
+						.padding(.trailing, 16)
+						.padding(.bottom, 12)
+						.accessibilityLabel("Scroll to bottom")
+						.accessibilityIdentifier("scrollToBottomButton")
+						.transition(.opacity)
+					}
+				}
 				.onChange(of: client.chatItems.count) { old, new in
 					// Keep the reading position when older messages are prepended.
 					guard new > old, let anchor = prependAnchor else { return }
@@ -612,16 +705,20 @@ struct ChatView: View {
 					.padding(.trailing, 52)
 					.animation(.easeInOut(duration: 0.12), value: input)
 					.overlay(alignment: .bottomLeading) {
-						Button {
-							showAttachmentDialog = true
+						Menu {
+							Button { showPhotosPicker = true } label: {
+								Label("Photo Library", systemImage: "photo.on.rectangle")
+							}
+							Button { showFileImporter = true } label: {
+								Label("Files", systemImage: "folder")
+							}
 						} label: {
 							Image(systemName: "plus")
 								.font(.system(size: 22, weight: .medium))
-								.foregroundStyle(pendingImages.count >= 4 ? Color.secondary.opacity(0.4) : Color.secondary)
+								.foregroundStyle(pendingImages.count >= 4 ? Color.primary.opacity(0.35) : Color.primary)
 								.frame(width: 44, height: 44)
 								.contentShape(Rectangle())
 						}
-						.buttonStyle(.plain)
 						.disabled(pendingImages.count >= 4)
 						.accessibilityLabel("Add attachment")
 						.accessibilityIdentifier("addAttachmentButton")
@@ -660,11 +757,6 @@ struct ChatView: View {
 			.padding(.horizontal, 12)
 			.padding(.vertical, 8)
 		}
-		.confirmationDialog("Add attachment", isPresented: $showAttachmentDialog, titleVisibility: .hidden) {
-			Button("Photo Library") { showPhotosPicker = true }
-			Button("Files") { showFileImporter = true }
-			Button("Cancel", role: .cancel) {}
-		}
 		.photosPicker(isPresented: $showPhotosPicker, selection: $pickedItems, maxSelectionCount: 4, matching: .images)
 		.fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
 			if case .success(let urls) = result { loadFiles(urls) }
@@ -675,17 +767,36 @@ struct ChatView: View {
 	}
 }
 
-/// iOS 18+: reliable near-top detection for LazyVStack content (the geometry
-/// preference background does not update while scrolling with lazy rows).
+/// iOS 18+: near-top detection for infinite scroll-up pagination, driven by
+/// ScrollGeometry (reliable with any stack type).
 private struct NearTopLoader: ViewModifier {
 	let action: () -> Void
+	@State private var armed = false
+
+	func body(content: Content) -> some View {
+		if #available(iOS 18.0, *) {
+			content.onScrollGeometryChange(for: CGFloat.self) { geo in
+				geo.visibleRect.minY
+			} action: { _, minY in
+				if minY > 500 { armed = true }
+				if armed && minY < 400 { action() }
+			}
+		} else {
+			content
+		}
+	}
+}
+
+/// Reports whether the scroll view is at (or very near) the bottom edge.
+private struct ScrollEdgeReporter: ViewModifier {
+	let onAtBottomChange: (Bool) -> Void
 
 	func body(content: Content) -> some View {
 		if #available(iOS 18.0, *) {
 			content.onScrollGeometryChange(for: Bool.self) { geo in
-				geo.contentOffset.y + geo.contentInsets.top < 320
-			} action: { _, near in
-				if near { action() }
+				geo.visibleRect.maxY >= geo.contentSize.height - 120
+			} action: { _, atBottom in
+				onAtBottomChange(atBottom)
 			}
 		} else {
 			content
