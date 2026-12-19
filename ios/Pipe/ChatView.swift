@@ -18,7 +18,6 @@ struct ChatView: View {
 	@State private var showSendMenu = false
 	@State private var pickedItems: [PhotosPickerItem] = []
 	@State private var pendingImages: [PendingImage] = []
-	@State private var fullscreenImage: ChatImage?
 
 	private struct PendingImage: Identifiable {
 		let id = UUID()
@@ -102,9 +101,6 @@ struct ChatView: View {
 					}
 				}
 			}
-		}
-		.fullScreenCover(item: $fullscreenImage) { img in
-			imageViewer(img)
 		}
 		.onAppear {
 			client.openSession(session.id)
@@ -198,7 +194,7 @@ struct ChatView: View {
 				userStatus(item)
 				VStack(alignment: .trailing, spacing: 4) {
 					ForEach(item.images) { img in
-						imageView(img, maxWidth: 220)
+						imageView(img, maxWidth: 220, alignment: .trailing)
 							.opacity(item.pending.isEmpty ? 1 : 0.8)
 					}
 					if !item.text.isEmpty {
@@ -271,15 +267,16 @@ struct ChatView: View {
 	}
 
 	@ViewBuilder
-	private func imageView(_ img: ChatImage, maxWidth: CGFloat) -> some View {
+	private func imageView(_ img: ChatImage, maxWidth: CGFloat, alignment: HorizontalAlignment = .leading) -> some View {
 		if let ui = img.image {
 			Image(uiImage: ui)
 				.resizable()
 				.scaledToFit()
-				.frame(maxWidth: maxWidth, maxHeight: 260)
+				.frame(maxWidth: maxWidth, maxHeight: 260,
+					   alignment: Alignment(horizontal: alignment, vertical: .center))
 				.clipShape(RoundedRectangle(cornerRadius: 12))
 				.contentShape(Rectangle())
-				.onTapGesture { fullscreenImage = img }
+				.onTapGesture { openImagePreview(img) }
 				.accessibilityLabel("Image attachment")
 				.accessibilityIdentifier("chatImage")
 		} else if img.failed {
@@ -302,29 +299,15 @@ struct ChatView: View {
 		}
 	}
 
-	private func imageViewer(_ img: ChatImage) -> some View {
-		ZStack {
-			Color.black.ignoresSafeArea()
-			if let ui = img.image {
-				Image(uiImage: ui)
-					.resizable()
-					.scaledToFit()
-					.ignoresSafeArea()
-			}
-			VStack {
-				HStack {
-					Spacer()
-					Button { fullscreenImage = nil } label: {
-						Image(systemName: "xmark.circle.fill")
-							.font(.system(size: 32))
-							.foregroundStyle(.white.opacity(0.85))
-							.padding(16)
-					}
-					.accessibilityLabel("Close")
-					.accessibilityIdentifier("closeImageViewer")
-				}
-				Spacer()
-			}
+	private func openImagePreview(_ img: ChatImage) {
+		guard let ui = img.image, let data = ui.jpegData(compressionQuality: 0.92) else { return }
+		let safe = img.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("pipe-preview-\(safe).jpg")
+		do {
+			try data.write(to: url, options: .atomic)
+			QuickLook.present(url: url)
+		} catch {
+			// Fallback: no preview
 		}
 	}
 

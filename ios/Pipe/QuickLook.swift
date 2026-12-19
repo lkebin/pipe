@@ -1,0 +1,65 @@
+import UIKit
+import QuickLook
+
+/// Presents the system Quick Look previewer inside a dark navigation controller
+/// with an explicit Done button — QLPreviewController's own chrome does not
+/// always appear when presented from SwiftUI/UIKit on iOS 26.
+enum QuickLook {
+	static func present(url: URL) {
+		let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+		let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+		guard let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first,
+			  var top = window.rootViewController else { return }
+		while let presented = top.presentedViewController {
+			top = presented
+		}
+		let ql = ImagePreviewController(url: url)
+		let nav = PreviewNavController(rootViewController: ql)
+		nav.setNavigationBarHidden(true, animated: false)
+		// Transparent overlay bar: a visible Done button on top of the preview.
+		let close = UIButton(type: .system)
+		close.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+		close.tintColor = .white
+		close.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+		close.layer.cornerRadius = 18
+		close.translatesAutoresizingMaskIntoConstraints = false
+		close.accessibilityLabel = "Done"
+		close.accessibilityIdentifier = "previewDone"
+		close.addAction(UIAction { _ in nav.dismiss(animated: true) }, for: .touchUpInside)
+		nav.view.addSubview(close)
+		NSLayoutConstraint.activate([
+			close.topAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.topAnchor, constant: 8),
+			close.trailingAnchor.constraint(equalTo: nav.view.trailingAnchor, constant: -16),
+			close.widthAnchor.constraint(equalToConstant: 36),
+			close.heightAnchor.constraint(equalToConstant: 36),
+		])
+		nav.modalPresentationStyle = .fullScreen
+		top.present(nav, animated: true) {
+			// QLPreviewController adds its own content view late — keep the
+			// overlay button on top so it receives touches.
+			nav.view.bringSubviewToFront(close)
+		}
+	}
+}
+
+private final class PreviewNavController: UINavigationController {}
+
+private final class ImagePreviewController: QLPreviewController, QLPreviewControllerDataSource {
+	private let url: URL
+
+	init(url: URL) {
+		self.url = url
+		super.init(nibName: nil, bundle: nil)
+		dataSource = self
+	}
+
+	required init?(coder: NSCoder) {
+		fatalError("init(coder:) has not been implemented")
+	}
+
+	func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+	func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
+		url as NSURL
+	}
+}
