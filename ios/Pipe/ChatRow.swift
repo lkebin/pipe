@@ -104,16 +104,19 @@ struct ChatRow: View, Equatable {
 	private func imageView(_ img: ChatImage, maxWidth: CGFloat? = nil, maxHeight: CGFloat = 280,
 						   alignment: HorizontalAlignment = .leading) -> some View {
 		if let ui = img.image {
+			// Clip/corner BEFORE the expanding frame: the fitted image's own bounds
+			// get the rounded corners on all four sides; the outer frame only
+			// handles left/right alignment inside the row.
 			Image(uiImage: ui)
 				.resizable()
 				.scaledToFit()
-				.frame(maxWidth: maxWidth ?? .infinity, maxHeight: maxHeight,
-					   alignment: Alignment(horizontal: alignment, vertical: .center))
 				.clipShape(RoundedRectangle(cornerRadius: 12))
-				.contentShape(Rectangle())
+				.contentShape(RoundedRectangle(cornerRadius: 12))
 				.onTapGesture { onOpenImage(img) }
 				.accessibilityLabel("Image attachment")
 				.accessibilityIdentifier("chatImage")
+				.frame(maxWidth: maxWidth ?? .infinity, maxHeight: maxHeight,
+					   alignment: Alignment(horizontal: alignment, vertical: .center))
 		} else if img.failed {
 			ZStack {
 				RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.15))
