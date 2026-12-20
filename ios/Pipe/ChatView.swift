@@ -211,12 +211,14 @@ struct ChatView: View {
 							.buttonStyle(.plain)
 							.accessibilityIdentifier("loadEarlierButton")
 						}
-						ForEach(client.chatItems) { item in
+						ForEach(Array(client.chatItems.enumerated()), id: \.element.id) { index, item in
+							let followsUser = index > 0 && client.chatItems[index - 1].kind == .user && item.kind != .user
 							ChatRow(item: item,
 									isExpanded: expanded.contains(item.id),
 									onToggle: { it, needsLoad in toggleRow(it, needsLoad: needsLoad) },
 									onOpenImage: { img in openImagePreview(img) })
 								.equatable()
+								.padding(.top, followsUser ? 8 : 0)
 								.id(item.id)
 								.background(
 									GeometryReader { geo in
