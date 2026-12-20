@@ -393,9 +393,13 @@ private struct MarkdownTableView: View {
 	var body: some View {
 		let widths = columnWidths
 		ScrollView(.horizontal, showsIndicators: true) {
-			Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+			MarkdownTableLayout(columnWidths: widths, rowCount: rows.count) {
 				ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-					MarkdownTableRowView(row: row, columns: columns, widths: widths)
+					ForEach(0..<widths.count, id: \.self) { col in
+						let cell = col < row.cells.count ? row.cells[col] : AttributedString()
+						MarkdownTableCell(attr: cell, header: row.header,
+										  alignment: col < columns.count ? columns[col] : .left)
+					}
 				}
 			}
 			.clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -407,9 +411,9 @@ private struct MarkdownTableView: View {
 	}
 
 	/// Give every column an explicit width so multi-line cells wrap at a known
-	/// width before Grid measures row heights. (Without a concrete width inside
-	/// a horizontal ScrollView, Grid measures single-line heights for cells that
-	/// then wrap to several lines, making rows overlap.)
+	/// width before measuring heights. (Without a concrete width inside a
+	/// horizontal ScrollView, cells measure single-line heights and then wrap
+	/// to several lines, making rows overlap.)
 	private var columnWidths: [CGFloat] {
 		var widths = [CGFloat](repeating: 72, count: max(columns.count, 1))
 		let regular = UIFont.systemFont(ofSize: 13)
@@ -429,24 +433,56 @@ private struct MarkdownTableView: View {
 	}
 }
 
-private struct MarkdownTableRowView: View {
-	let row: MarkdownRenderer.TableRow
-	let columns: [MarkdownRenderer.ColumnAlignment]
-	let widths: [CGFloat]
+/// Lays out table cells row-major with fixed column widths. Each row gets the
+/// height of its tallest cell, and every cell is then placed with that exact
+/// row size so its background/borders fill the full row (keeping row borders
+/// aligned across all columns).
+private struct MarkdownTableLayout: Layout {
+	typealias Cache = Void
+	let columnWidths: [CGFloat]
+	let rowCount: Int
 
-	var body: some View {
-		GridRow(alignment: .top) {
-			ForEach(Array(row.cells.enumerated()), id: \.offset) { col, cell in
-				MarkdownTableCell(attr: cell, header: row.header,
-								  alignment: alignment(col),
-								  width: col < widths.count ? widths[col] : 160)
-					.gridColumnAlignment(alignment(col).horizontalAlignment)
+	func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+		guard !columnWidths.isEmpty, !subviews.isEmpty else { return .zero }
+		let heights = measuredRowHeights(subviews)
+		return CGSize(width: columnWidths.reduce(0, +), height: heights.reduce(0, +))
+	}
+
+	func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+		guard !columnWidths.isEmpty, !subviews.isEmpty else { return }
+		let heights = measuredRowHeights(subviews)
+		var index = 0
+		var y = bounds.minY
+		for row in 0..<rowCount {
+			let height = row < heights.count ? heights[row] : 0
+			var x = bounds.minX
+			for col in 0..<columnWidths.count {
+				guard index < subviews.count else { return }
+				let width = columnWidths[col]
+				subviews[index].place(
+					at: CGPoint(x: x, y: y),
+					anchor: .topLeading,
+					proposal: ProposedViewSize(width: width, height: height)
+				)
+				x += width
+				index += 1
 			}
+			y += height
 		}
 	}
 
-	private func alignment(_ col: Int) -> MarkdownRenderer.ColumnAlignment {
-		col < columns.count ? columns[col] : .left
+	private func measuredRowHeights(_ subviews: Subviews) -> [CGFloat] {
+		let cols = columnWidths.count
+		guard cols > 0 else { return [] }
+		var heights = [CGFloat](repeating: 0, count: rowCount)
+		for (index, subview) in subviews.enumerated() {
+			let row = index / cols
+			let col = index % cols
+			guard row < heights.count, col < cols else { continue }
+			let size = subview.sizeThatFits(ProposedViewSize(width: columnWidths[col], height: nil))
+			heights[row] = max(heights[row], size.height)
+		}
+		return heights
 	}
 }
 
@@ -454,27 +490,30 @@ private struct MarkdownTableCell: View {
 	let attr: AttributedString
 	let header: Bool
 	let alignment: MarkdownRenderer.ColumnAlignment
-	let width: CGFloat
 
 	var body: some View {
-		cellText
-			.fontWeight(header ? .semibold : .regular)
-			.multilineTextAlignment(alignment.textAlignment)
-			.lineSpacing(2)
-			.fixedSize(horizontal: false, vertical: true)
-			.frame(width: max(32, width - 20), alignment: alignment.frameAlignment)
-			.padding(.horizontal, 10)
-			.padding(.top, 9)
-			.padding(.bottom, 9)
-			// Explicit Rectangle: avoid any implicit rounded-corner background
-			// treatment on interior cells (only the outer table clips to corners).
-			.background(Rectangle().fill(header ? Color.secondary.opacity(0.12) : Color.clear))
-			.overlay(alignment: .trailing) {
-				Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5)
-			}
-			.overlay(alignment: .bottom) {
-				Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
-			}
+		VStack(alignment: .leading, spacing: 0) {
+			cellText
+				.fontWeight(header ? .semibold : .regular)
+				.multilineTextAlignment(alignment.textAlignment)
+				.lineSpacing(2)
+				.fixedSize(horizontal: false, vertical: true)
+				.frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+			Spacer(minLength: 0)
+		}
+		.padding(.horizontal, 10)
+		.padding(.top, 9)
+		.padding(.bottom, 9)
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+		// Explicit Rectangle: avoid any implicit rounded-corner background
+		// treatment on interior cells (only the outer table clips to corners).
+		.background(Rectangle().fill(header ? Color.secondary.opacity(0.12) : Color.clear))
+		.overlay(alignment: .trailing) {
+			Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5)
+		}
+		.overlay(alignment: .bottom) {
+			Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+		}
 	}
 
 	private var cellText: Text {
