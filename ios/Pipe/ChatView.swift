@@ -15,7 +15,8 @@ struct ChatView: View {
 	@State private var showOfflineOverlay = false
 	@State private var offlineTask: Task<Void, Never>?
 	@State private var expanded: Set<String> = []
-	@State private var prependAnchor: String?
+	@State private var scrollTracker = TranscriptScrollTracker()
+	@State private var scrollRestoreY: CGFloat?
 	@State private var showSendMenu = false
 	@State private var pickedItems: [PhotosPickerItem] = []
 	@State private var pendingImages: [PendingImage] = []
@@ -39,6 +40,23 @@ struct ChatView: View {
 	private struct ViewportHeightKey: PreferenceKey {
 		static var defaultValue: CGFloat = 0
 		static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+	}
+
+	private struct PendingPrepend {
+		let anchorId: String
+		let anchorMinY: CGFloat
+		let oldItemCount: Int
+	}
+
+	struct ScrollMetrics: Equatable {
+		let offsetY: CGFloat
+	}
+
+	private final class TranscriptScrollTracker {
+		var frames: [String: CGRect] = [:]
+		var metrics: ScrollMetrics?
+		var pendingPrepend: PendingPrepend?
+		var restoreWorkItem: DispatchWorkItem?
 	}
 
 	private struct PendingImage: Identifiable {
@@ -157,8 +175,53 @@ struct ChatView: View {
 	}
 
 	private func requestOlder() {
-		guard let anchor = client.chatItems.first?.id else { return }
-		if client.loadOlder() { prependAnchor = anchor }
+		let anchor = currentTopVisibleAnchor()
+		let oldCount = client.chatItems.count
+		if client.loadOlder() {
+			if let anchor {
+				scrollTracker.pendingPrepend = PendingPrepend(
+					anchorId: anchor.id,
+					anchorMinY: anchor.minY,
+					oldItemCount: oldCount
+				)
+			}
+		}
+	}
+
+	/// Topmost row currently visible in the viewport + its viewport-relative Y.
+	private func currentTopVisibleAnchor() -> (id: String, minY: CGFloat)? {
+		for item in client.chatItems {
+			guard let rect = scrollTracker.frames[item.id] else { continue }
+			if rect.maxY > 1 && rect.minY < viewportHeight - 1 {
+				return (item.id, rect.minY)
+			}
+		}
+		return nil
+	}
+
+	/// Older messages are about to appear above the viewport. Wait for the
+	/// prepended layout to settle, then scroll by the exact amount the anchor
+	/// row moved so the visible content stays at the same screen position.
+	private func schedulePrependRestoreIfNeeded() {
+		guard let pending = scrollTracker.pendingPrepend,
+			  !client.histLoading,
+			  client.chatItems.count > pending.oldItemCount else { return }
+		scrollTracker.restoreWorkItem?.cancel()
+		let work = DispatchWorkItem {
+			guard let pending = scrollTracker.pendingPrepend,
+				  !client.histLoading,
+				  client.chatItems.count > pending.oldItemCount,
+				  let rect = scrollTracker.frames[pending.anchorId],
+				  let metrics = scrollTracker.metrics else { return }
+			let delta = rect.minY - pending.anchorMinY
+			if abs(delta) > 0.5 {
+				scrollTracker.pendingPrepend = nil
+				scrollTracker.restoreWorkItem = nil
+				scrollRestoreY = metrics.offsetY + delta
+			}
+		}
+		scrollTracker.restoreWorkItem = work
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
 	}
 
 	/// Load/release decoded image bitmaps based on which rows are near the viewport.
@@ -196,6 +259,7 @@ struct ChatView: View {
 								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
 								Spacer()
 							}
+							.accessibilityIdentifier("historyOlderLoading")
 						} else if client.histHasMore {
 							Button { requestOlder() } label: {
 								HStack(spacing: 4) {
@@ -232,6 +296,7 @@ struct ChatView: View {
 						Color.clear.frame(height: 1).id(Self.bottomAnchorID)
 					}
 					.onPreferenceChange(ItemFrameKey.self) { frames in
+						scrollTracker.frames = frames
 						updateVisibleItems(frames)
 					}
 					.padding(12)
@@ -243,6 +308,11 @@ struct ChatView: View {
 					)
 				}
 				.coordinateSpace(name: "chat")
+				.modifier(ScrollMetricsReporter { metrics in
+					scrollTracker.metrics = metrics
+					schedulePrependRestoreIfNeeded()
+				})
+				.pipeScrollPositionRestore($scrollRestoreY)
 				.scrollDismissesKeyboard(.immediately)
 				// Layout anchored to the bottom: initial position is the latest message
 				// and content growth (streaming) stays pinned at the bottom.
@@ -288,11 +358,17 @@ struct ChatView: View {
 					}
 				}
 				.onChange(of: client.chatItems.count) { old, new in
-					// Keep the reading position when older messages are prepended.
-					guard new > old, let anchor = prependAnchor else { return }
-					prependAnchor = nil
-					if client.chatItems.contains(where: { $0.id == anchor }) {
-						proxy.scrollTo(anchor, anchor: .top)
+					if new <= old { scrollTracker.pendingPrepend = nil }
+				}
+				.onChange(of: client.histLoading) { _, loading in
+					guard !loading, scrollTracker.pendingPrepend != nil else { return }
+					schedulePrependRestoreIfNeeded()
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+						if scrollTracker.pendingPrepend != nil {
+							scrollTracker.restoreWorkItem?.cancel()
+							scrollTracker.restoreWorkItem = nil
+							scrollTracker.pendingPrepend = nil
+						}
 					}
 				}
 			}
@@ -724,6 +800,55 @@ struct ChatView: View {
 		}
 		.onChange(of: pickedItems) { _, items in
 			loadPicked(items)
+		}
+	}
+}
+
+/// Reports scroll offset + content height on iOS 18+.
+private struct ScrollMetricsReporter: ViewModifier {
+	let onChange: (ChatView.ScrollMetrics) -> Void
+
+	func body(content: Content) -> some View {
+		if #available(iOS 18.0, *) {
+			content.onScrollGeometryChange(for: ChatView.ScrollMetrics.self) { geo in
+				// ScrollPosition.scrollTo(y:) uses the content coordinate (0 = top),
+				// while ScrollGeometry.contentOffset includes the top content inset.
+				ChatView.ScrollMetrics(offsetY: geo.contentOffset.y + geo.contentInsets.top)
+			} action: { _, metrics in
+				onChange(metrics)
+			}
+		} else {
+			content
+		}
+	}
+}
+
+/// Restores an exact scroll offset (contentOffset.y) after prepending older
+/// history, using SwiftUI's own ScrollPosition so its layout/anchoring state
+/// stays in sync (direct UIScrollView manipulation gets overwritten by
+/// `.defaultScrollAnchor(.bottom)`).
+@available(iOS 18.0, *)
+private struct ScrollPositionRestoreModifier: ViewModifier {
+	@Binding var targetY: CGFloat?
+	@State private var position = ScrollPosition(idType: Never.self)
+
+	func body(content: Content) -> some View {
+		content
+			.scrollPosition($position)
+			.onChange(of: targetY) { _, y in
+				guard let y else { return }
+				targetY = nil
+				position.scrollTo(y: y)
+			}
+	}
+}
+
+extension View {
+	@ViewBuilder func pipeScrollPositionRestore(_ targetY: Binding<CGFloat?>) -> some View {
+		if #available(iOS 18.0, *) {
+			modifier(ScrollPositionRestoreModifier(targetY: targetY))
+		} else {
+			self
 		}
 	}
 }
