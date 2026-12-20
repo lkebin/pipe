@@ -496,6 +496,56 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(String(plain.characters), "just text, 2 < 3")
 	}
 
+	func testMarkdownBlocksHeadingsListsAndCode() {
+		let md = """
+		# Title
+		## Sub ##
+
+		Intro **bold**
+
+		- one
+		- two
+		  - nested
+
+		1. first
+		2. second
+
+		```swift
+		let x = 1
+		```
+
+		> quoted
+
+		---
+		last
+		"""
+		let blocks = MarkdownRenderer.parseBlocks(md)
+		let expected: [MarkdownRenderer.Block] = [
+			.heading(level: 1, text: "Title"),
+			.heading(level: 2, text: "Sub"),
+			.paragraph("Intro **bold**"),
+			.listItem(level: 0, marker: "•", text: "one"),
+			.listItem(level: 0, marker: "•", text: "two"),
+			.listItem(level: 1, marker: "•", text: "nested"),
+			.listItem(level: 0, marker: "1.", text: "first"),
+			.listItem(level: 0, marker: "2.", text: "second"),
+			.code(language: "swift", text: "let x = 1"),
+			.quote([.paragraph("quoted")]),
+			.divider,
+			.paragraph("last"),
+		]
+		XCTAssertEqual(blocks, expected)
+	}
+
+	func testMarkdownHeadingWithoutSpaceAndTaskList() {
+		let blocks = MarkdownRenderer.parseBlocks("#标题\n\n- [ ] todo\n- [x] done")
+		XCTAssertEqual(blocks, [
+			.heading(level: 1, text: "标题"),
+			.listItem(level: 0, marker: "☐", text: "todo"),
+			.listItem(level: 0, marker: "☑", text: "done"),
+		])
+	}
+
 	func testReloadCommandAndNotice() {
 		let c = BridgeClient()
 		c.openSession("s1")

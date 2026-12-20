@@ -48,7 +48,7 @@ struct ChatRow: View, Equatable {
 							imageView(img)
 						}
 						if !item.text.isEmpty {
-							Text(MarkdownRenderer.render(item.text))
+							MarkdownView(source: item.text)
 								.padding(10)
 								.background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
 						}
