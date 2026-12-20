@@ -66,21 +66,23 @@ struct ChatView: View {
 		return Button {
 			showUsagePopover.toggle()
 		} label: {
-			HStack(spacing: 4) {
-				ZStack {
-					Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
-					if pct != nil {
-						Circle()
-							.trim(from: 0, to: frac)
-							.stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-							.rotationEffect(.degrees(-90))
-					}
+			ZStack {
+				Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 3)
+				if pct != nil {
+					Circle()
+						.trim(from: 0, to: frac)
+						.stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+						.rotationEffect(.degrees(-90))
 				}
-				.frame(width: 15, height: 15)
-				Text(pct != nil ? "\((u.estimated == true ? "~" : ""))\(Int((pct ?? 0).rounded()))%" : "—")
-					.font(.caption2.monospacedDigit())
+				Text(pct != nil ? "\((u.estimated == true ? "~" : ""))\(Int((pct ?? 0).rounded()))" : "—")
+					.font(.system(size: 9, weight: .semibold, design: .rounded).monospacedDigit())
+					.minimumScaleFactor(0.6)
+					.lineLimit(1)
 					.foregroundStyle(color)
+					.padding(.horizontal, 4)
 			}
+			.frame(width: 28, height: 28)
+			.padding(6)
 			.contentShape(Rectangle())
 		}
 		.buttonStyle(.plain)
