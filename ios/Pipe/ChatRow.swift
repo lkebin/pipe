@@ -48,9 +48,9 @@ struct ChatRow: View, Equatable {
 							imageView(img)
 						}
 						if !item.text.isEmpty {
+							// Assistant output renders directly on the page (no bubble):
+							// gives markdown/tables the full width and feels less cramped.
 							MarkdownView(source: item.text)
-								.padding(10)
-								.background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
 						}
 					}
 				}

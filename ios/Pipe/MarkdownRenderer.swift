@@ -396,9 +396,9 @@ private struct MarkdownTableView: View {
 					MarkdownTableRowView(row: row, columns: columns)
 				}
 			}
-			.clipShape(RoundedRectangle(cornerRadius: 8))
+			.clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 			.overlay(
-				RoundedRectangle(cornerRadius: 8)
+				RoundedRectangle(cornerRadius: 6, style: .continuous)
 					.stroke(Color.secondary.opacity(0.25), lineWidth: 0.5)
 			)
 		}
@@ -432,11 +432,15 @@ private struct MarkdownTableCell: View {
 		cellText
 			.fontWeight(header ? .semibold : .regular)
 			.multilineTextAlignment(alignment.textAlignment)
+			.lineSpacing(2)
 			.fixedSize(horizontal: false, vertical: true)
 			.frame(minWidth: 48, maxWidth: 220, alignment: alignment.frameAlignment)
-			.padding(.horizontal, 8)
-			.padding(.vertical, 6)
-			.background(header ? Color.secondary.opacity(0.12) : Color.clear)
+			.padding(.horizontal, 10)
+			.padding(.top, 9)
+			.padding(.bottom, 9)
+			// Explicit Rectangle: avoid any implicit rounded-corner background
+			// treatment on interior cells (only the outer table clips to corners).
+			.background(Rectangle().fill(header ? Color.secondary.opacity(0.12) : Color.clear))
 			.overlay(alignment: .trailing) {
 				Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5)
 			}
