@@ -66,9 +66,14 @@ export default function (pi: ExtensionAPI) {
 	let sessionManager: any = null;
 	let ctxRef: any = null;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
+	let reloadNoticePending = false;
 
 	const send = (obj: unknown) => {
 		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+	};
+	const sendNotice = (text: string) => {
+		if (!meta) return;
+		try { send({ type: "event", sessionID: (meta as any).id, event: { type: "notice", text } }); } catch { /* ignore */ }
 	};
 
 	// Push current context usage (tokens / contextWindow / percent) to clients.
@@ -247,6 +252,10 @@ export default function (pi: ExtensionAPI) {
 			log("WS open; registering", (meta as any)?.id);
 			register();
 			sendUsage();
+			if (reloadNoticePending) {
+				reloadNoticePending = false;
+				sendNotice("✓ Extensions reloaded");
+			}
 		};
 		sock.onmessage = (ev) => {
 			if (ws !== sock) return;
@@ -358,6 +367,21 @@ export default function (pi: ExtensionAPI) {
 				send({ type: "entry", sessionID: (meta as any).id, entryId: msg.entryId, entry });
 				break;
 			}
+			case "reload": {
+				log("reload requested");
+				// ctx.reload() is only available on command context; dispatch our own
+				// registered command so pi runs it with a command ctx. This tears down
+				// the current extension runtime (session_shutdown closes our WS) and a
+				// fresh instance reconnects and sends the "reloaded" notice.
+				try {
+					pi.sendUserMessage("/pipe-reload", { expandPromptTemplates: true });
+				} catch (e: any) {
+					const msg = e?.message ?? String(e);
+					log("reload failed:", msg);
+					sendNotice("✗ Reload failed: " + msg);
+				}
+				break;
+			}
 			case "compact": {
 				if (!ctxRef) break;
 				log("compact requested");
@@ -395,8 +419,25 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	// Internal command backing the iOS /reload action: command handlers get an
+	// ExtensionCommandContext (with reload()), unlike event handlers.
+	pi.registerCommand("pipe-reload", {
+		description: "Reload pi extensions and resources (used by Pipe)",
+		handler: async (_args, ctx) => {
+			try {
+				await ctx.reload();
+			} catch (e: any) {
+				const msg = e?.message ?? String(e);
+				log("reload failed:", msg);
+				sendNotice("✗ Reload failed: " + msg);
+			}
+		},
+	});
+
 	pi.on("session_start", async (_event, ctx) => {
-		log("session_start reason:", (_event as any)?.reason);
+		const reason = (_event as any)?.reason;
+		log("session_start reason:", reason);
+		if (reason === "reload") reloadNoticePending = true;
 		stopped = false; // reset on (re)start so resume/new/reload reconnect
 		switching = false;
 		if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }

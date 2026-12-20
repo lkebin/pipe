@@ -435,6 +435,7 @@ struct ChatView: View {
 
 	private static let commands: [(cmd: String, hint: String)] = [
 		("/compact", "Summarize context"),
+		("/reload", "Reload extensions"),
 		("/name", "Rename session"),
 		("/abort", "Stop current run"),
 		("/steer", "Redirect current run"),
@@ -465,6 +466,7 @@ struct ChatView: View {
 			let rest = parts.count > 1 ? String(parts[1]) : ""
 			switch cmd {
 			case "/compact": client.compact(rest)
+			case "/reload": client.reloadExtensions()
 			case "/name": client.setName(rest)
 			case "/abort": client.abort()
 			case "/steer": client.steer(rest)

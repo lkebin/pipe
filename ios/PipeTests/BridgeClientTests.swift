@@ -496,6 +496,18 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(String(plain.characters), "just text, 2 < 3")
 	}
 
+	func testReloadCommandAndNotice() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [])
+		c.reloadExtensions()
+		XCTAssertTrue(c.sentForTesting.contains {
+			($0["type"] as? String) == "reload" && ($0["sessionID"] as? String) == "s1"
+		})
+		send(c, ["type": "event", "sessionID": "s1", "event": ["type": "notice", "text": "✓ Extensions reloaded"]])
+		XCTAssertTrue(c.chatItems.contains { $0.kind == .notice && $0.text == "✓ Extensions reloaded" })
+	}
+
 	// MARK: - Context usage
 
 	func testUsageMessageUpdatesForCurrentSessionAndResets() {

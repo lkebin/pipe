@@ -361,6 +361,11 @@ final class BridgeClient: ObservableObject {
 		send(req)
 	}
 
+	func reloadExtensions() {
+		guard let id = currentSessionID else { return }
+		send(["type": "reload", "sessionID": id])
+	}
+
 	func setName(_ name: String) {
 		guard let id = currentSessionID, !name.isEmpty else { return }
 		send(["type": "name", "sessionID": id, "message": name])
@@ -838,6 +843,10 @@ final class BridgeClient: ObservableObject {
 			chatItems.append(ChatItem(id: "ui-prompt", kind: .notice, text: "Waiting for desktop input · \(title)"))
 		case "ui_prompt_end":
 			chatItems.removeAll { $0.id == "ui-prompt" }
+		case "notice":
+			if let text = event["text"] as? String, !text.isEmpty {
+				chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: text))
+			}
 		default:
 			break
 		}

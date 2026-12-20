@@ -112,6 +112,12 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 		}
 		h.meta[c.sessionID] = meta
 		h.broadcastSessions()
+		// Let clients already viewing this session know it is back (e.g. after /reload).
+		for cl := range h.clients {
+			if h.subs[cl][c.sessionID] {
+				cl.sendMsg(&Message{Type: "status", SessionID: c.sessionID, Status: meta.Status})
+			}
+		}
 	case "event":
 		if c.sessionID == "" {
 			return
@@ -243,7 +249,7 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		}
 	case "close_session":
 		delete(h.subs[c], m.SessionID)
-	case "prompt", "steer", "followup", "abort", "compact", "name":
+	case "prompt", "steer", "followup", "abort", "compact", "reload", "name":
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			ext.sendMsg(&Message{Type: m.Type, SessionID: m.SessionID, Message: m.Message, Images: m.Images})
 		} else {
