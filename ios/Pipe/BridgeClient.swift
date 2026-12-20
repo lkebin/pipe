@@ -48,6 +48,7 @@ final class BridgeClient: ObservableObject {
 	@Published var usage: UsageInfo?
 	@Published var histHasMore = false
 	@Published var histLoading = false
+	@Published var histInitialLoading = false
 	private var histBefore: String?
 	var pendingHistory: [String: (session: String, mode: String)] = [:]
 	private var imageFetchRequested: Set<String> = []
@@ -290,6 +291,7 @@ final class BridgeClient: ObservableObject {
 		isRunning = false
 		usage = nil
 		histHasMore = false; histBefore = nil; histLoading = false
+		histInitialLoading = true
 		pendingHistory.removeAll()
 		imageFetchRequested.removeAll()
 		visibleItemIDs.removeAll()
@@ -324,6 +326,7 @@ final class BridgeClient: ObservableObject {
 		imageFetchRequested.removeAll()
 		visibleItemIDs.removeAll()
 		histLoading = false
+		histInitialLoading = false
 	}
 
 	private func wireImages(_ images: [Data]) -> [[String: Any]] {
@@ -450,8 +453,13 @@ final class BridgeClient: ObservableObject {
 		send(["type": "abort", "sessionID": id])
 	}
 
-	func requestEntry(_ entryId: String) {
+	func requestEntry(_ entryId: String, forDetails: Bool = false) {
 		guard let id = currentSessionID, !entryId.isEmpty else { return }
+		if forDetails {
+			for i in chatItems.indices where chatItems[i].entryId == entryId {
+				chatItems[i].detailLoading = true
+			}
+		}
 		send(["type": "get_entry", "sessionID": id, "entryId": entryId])
 	}
 
@@ -594,11 +602,15 @@ final class BridgeClient: ObservableObject {
 			// Failed history request: release the pending entry, keep the chat.
 			if let reqId = obj["reqId"] as? String, pendingHistory.removeValue(forKey: reqId) != nil {
 				histLoading = false
+				histInitialLoading = false
 				break
 			}
 			if msg.contains("token") || msg.contains("unknown role") {
 				state = .failed(msg)
 			} else if let sid = obj["sessionID"] as? String, sid == currentSessionID {
+				for i in chatItems.indices where chatItems[i].detailLoading {
+					chatItems[i].detailLoading = false
+				}
 				chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✗ \(msg)"))
 			}
 		case "history":
@@ -633,6 +645,7 @@ final class BridgeClient: ObservableObject {
 			histHasMore = obj["hasMore"] as? Bool ?? false
 			histBefore = obj["before"] as? String
 			histLoading = false
+			histInitialLoading = false
 		case "thinking":
 			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
 			if let entryId = obj["entryId"] as? String,
@@ -642,6 +655,11 @@ final class BridgeClient: ObservableObject {
 			}
 		case "entry":
 			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
+			if let entryId = obj["entryId"] as? String {
+				for i in chatItems.indices where chatItems[i].entryId == entryId {
+					chatItems[i].detailLoading = false
+				}
+			}
 			if let entryId = obj["entryId"] as? String,
 			   let entry = obj["entry"] as? [String: Any],
 			   let msg = entry["message"] as? [String: Any] {

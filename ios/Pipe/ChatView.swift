@@ -296,6 +296,16 @@ struct ChatView: View {
 					}
 				}
 			}
+			if client.histInitialLoading && client.chatItems.isEmpty {
+				VStack(spacing: 8) {
+					ProgressView()
+					Text("Loading conversation…")
+						.font(.callout)
+						.foregroundStyle(.secondary)
+				}
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
+				.accessibilityIdentifier("historyInitialLoading")
+			}
 			if showOfflineOverlay {
 				offlineOverlay
 					.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -425,7 +435,7 @@ struct ChatView: View {
 
 	private func toggleRow(_ item: ChatItem, needsLoad: Bool) {
 		if needsLoad {
-			if !item.entryId.isEmpty { client.requestEntry(item.entryId) }
+			if !item.entryId.isEmpty { client.requestEntry(item.entryId, forDetails: true) }
 			expanded.insert(item.id)
 		} else if expanded.contains(item.id) {
 			expanded.remove(item.id)

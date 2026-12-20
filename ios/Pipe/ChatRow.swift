@@ -169,10 +169,20 @@ struct ChatRow: View, Equatable {
 			} else {
 				label
 			}
-			if isOpen && !item.thinkingTruncated && !item.thinking.isEmpty {
-				Text(item.thinking)
-					.font(.caption)
-					.foregroundStyle(.secondary)
+			if isOpen {
+				if item.thinkingTruncated && item.detailLoading {
+					HStack(spacing: 6) {
+						ProgressView().controlSize(.mini)
+						Text("Loading thinking…")
+							.font(.caption)
+							.foregroundStyle(.secondary)
+					}
+					.accessibilityIdentifier("thinkingLoading")
+				} else if !item.thinkingTruncated && !item.thinking.isEmpty {
+					Text(item.thinking)
+						.font(.caption)
+						.foregroundStyle(.secondary)
+				}
 			}
 		}
 	}
@@ -205,14 +215,24 @@ struct ChatRow: View, Equatable {
 			} else {
 				label
 			}
-			if isOpen && !item.toolTruncated {
-				if !item.toolResult.isEmpty || item.images.isEmpty {
-					Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
-						.font(.caption.monospaced())
-						.foregroundStyle(item.toolError ? .red : .secondary)
-				}
-				ForEach(item.images) { img in
-					imageView(img)
+			if isOpen {
+				if item.toolTruncated && item.detailLoading {
+					HStack(spacing: 6) {
+						ProgressView().controlSize(.mini)
+						Text("Loading output…")
+							.font(.caption)
+							.foregroundStyle(.secondary)
+					}
+					.accessibilityIdentifier("toolLoading")
+				} else if !item.toolTruncated {
+					if !item.toolResult.isEmpty || item.images.isEmpty {
+						Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
+							.font(.caption.monospaced())
+							.foregroundStyle(item.toolError ? .red : .secondary)
+					}
+					ForEach(item.images) { img in
+						imageView(img)
+					}
 				}
 			}
 		}

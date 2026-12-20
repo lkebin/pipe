@@ -613,6 +613,68 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(MarkdownRenderer.parseBlocks(md), blocks)
 	}
 
+	func testInitialHistoryLoadingFlag() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		XCTAssertTrue(c.histInitialLoading, "opening a session should show initial history loading")
+		replyHistory(c, session: "s1", entries: [])
+		XCTAssertFalse(c.histInitialLoading)
+	}
+
+	func testEntryDetailLoadingForThinkingAndTool() {
+		let c = BridgeClient()
+		c.openSession("s1")
+		replyHistory(c, session: "s1", entries: [
+			["id": "a1", "type": "message", "message": [
+				"role": "assistant",
+				"content": [["type": "thinking", "truncated": true, "chars": 100]],
+			]],
+			["id": "t1", "type": "message", "message": [
+				"role": "toolResult", "toolCallId": "c1", "toolName": "bash",
+				"toolSummary": "ls", "isError": false,
+			]],
+		])
+		guard let ai = c.chatItems.firstIndex(where: { $0.entryId == "a1" }),
+			  let ti = c.chatItems.firstIndex(where: { $0.entryId == "t1" }) else {
+			return XCTFail("expected assistant and tool rows")
+		}
+		c.requestEntry("a1", forDetails: true)
+		XCTAssertTrue(c.chatItems[ai].detailLoading)
+		send(c, ["type": "entry", "sessionID": "s1", "entryId": "a1", "entry": [
+			"id": "a1", "type": "message", "message": [
+				"role": "assistant",
+				"content": [["type": "thinking", "thinking": "full thinking"]],
+			],
+		]])
+		XCTAssertFalse(c.chatItems[ai].detailLoading)
+		XCTAssertEqual(c.chatItems[ai].thinking, "full thinking")
+		XCTAssertFalse(c.chatItems[ai].thinkingTruncated)
+
+		c.requestEntry("t1", forDetails: true)
+		XCTAssertTrue(c.chatItems[ti].detailLoading)
+		send(c, ["type": "entry", "sessionID": "s1", "entryId": "t1", "entry": [
+			"id": "t1", "type": "message", "message": [
+				"role": "toolResult", "toolCallId": "c1", "toolName": "bash",
+				"isError": false, "content": [["type": "text", "text": "output"]],
+			],
+		]])
+		XCTAssertFalse(c.chatItems[ti].detailLoading)
+		XCTAssertEqual(c.chatItems[ti].toolResult, "output")
+		XCTAssertFalse(c.chatItems[ti].toolTruncated)
+
+		// Missing entry also clears the loading state.
+		c.requestEntry("t1", forDetails: true)
+		XCTAssertTrue(c.chatItems[ti].detailLoading)
+		send(c, ["type": "entry", "sessionID": "s1", "entryId": "t1", "entry": NSNull()])
+		XCTAssertFalse(c.chatItems[ti].detailLoading)
+
+		// Bridge error clears loading on the current session's rows.
+		c.requestEntry("t1", forDetails: true)
+		XCTAssertTrue(c.chatItems[ti].detailLoading)
+		send(c, ["type": "error", "sessionID": "s1", "error": "session offline"])
+		XCTAssertFalse(c.chatItems[ti].detailLoading)
+	}
+
 	func testReloadCommandAndNotice() {
 		let c = BridgeClient()
 		c.openSession("s1")

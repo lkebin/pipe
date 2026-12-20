@@ -36,6 +36,9 @@ struct ChatItem: Identifiable, Equatable {
 	var toolResult: String = ""
 	var toolError: Bool = false
 	var toolTruncated: Bool = false
+	/// True while an on-demand get_entry detail request (thinking / tool output)
+	/// is in flight after the user expands a truncated row.
+	var detailLoading: Bool = false
 	/// Non-empty for a tool row shown while the tool is still executing.
 	var toolCallId: String = ""
 	var toolRunning: Bool = false
