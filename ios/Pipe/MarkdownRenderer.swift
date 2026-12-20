@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Markdown rendering for assistant messages. Parsing uses Foundation's
 /// built-in CommonMark/GFM parser (`AttributedString(markdown:)`), which emits
@@ -390,10 +391,11 @@ private struct MarkdownTableView: View {
 	let rows: [MarkdownRenderer.TableRow]
 
 	var body: some View {
+		let widths = columnWidths
 		ScrollView(.horizontal, showsIndicators: true) {
 			Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
 				ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-					MarkdownTableRowView(row: row, columns: columns)
+					MarkdownTableRowView(row: row, columns: columns, widths: widths)
 				}
 			}
 			.clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -403,16 +405,41 @@ private struct MarkdownTableView: View {
 			)
 		}
 	}
+
+	/// Give every column an explicit width so multi-line cells wrap at a known
+	/// width before Grid measures row heights. (Without a concrete width inside
+	/// a horizontal ScrollView, Grid measures single-line heights for cells that
+	/// then wrap to several lines, making rows overlap.)
+	private var columnWidths: [CGFloat] {
+		var widths = [CGFloat](repeating: 72, count: max(columns.count, 1))
+		let regular = UIFont.systemFont(ofSize: 13)
+		let semibold = UIFont.systemFont(ofSize: 13, weight: .semibold)
+		for row in rows {
+			let font = row.header ? semibold : regular
+			for (col, cell) in row.cells.enumerated() where col < widths.count {
+				let text = MarkdownRenderer.plainText(cell)
+				let widestLine = text.split(separator: "\n", omittingEmptySubsequences: false)
+					.map { (String($0) as NSString).size(withAttributes: [.font: font]).width }
+					.max() ?? 0
+				let desired = ceil(widestLine) + 24 // horizontal padding + breathing room
+				widths[col] = max(widths[col], min(240, max(72, desired)))
+			}
+		}
+		return widths
+	}
 }
 
 private struct MarkdownTableRowView: View {
 	let row: MarkdownRenderer.TableRow
 	let columns: [MarkdownRenderer.ColumnAlignment]
+	let widths: [CGFloat]
 
 	var body: some View {
-		GridRow {
+		GridRow(alignment: .top) {
 			ForEach(Array(row.cells.enumerated()), id: \.offset) { col, cell in
-				MarkdownTableCell(attr: cell, header: row.header, alignment: alignment(col))
+				MarkdownTableCell(attr: cell, header: row.header,
+								  alignment: alignment(col),
+								  width: col < widths.count ? widths[col] : 160)
 					.gridColumnAlignment(alignment(col).horizontalAlignment)
 			}
 		}
@@ -427,6 +454,7 @@ private struct MarkdownTableCell: View {
 	let attr: AttributedString
 	let header: Bool
 	let alignment: MarkdownRenderer.ColumnAlignment
+	let width: CGFloat
 
 	var body: some View {
 		cellText
@@ -434,7 +462,7 @@ private struct MarkdownTableCell: View {
 			.multilineTextAlignment(alignment.textAlignment)
 			.lineSpacing(2)
 			.fixedSize(horizontal: false, vertical: true)
-			.frame(minWidth: 48, maxWidth: 220, alignment: alignment.frameAlignment)
+			.frame(width: max(32, width - 20), alignment: alignment.frameAlignment)
 			.padding(.horizontal, 10)
 			.padding(.top, 9)
 			.padding(.bottom, 9)
