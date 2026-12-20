@@ -1,21 +1,51 @@
 import SwiftUI
 
-/// Markdown rendering for assistant messages: block structure (headings, lists,
-/// fenced code, blockquotes, dividers) as SwiftUI views, with inline syntax
-/// (bold, italic, inline code, links) handled by AttributedString.
+/// Markdown rendering for assistant messages. Parsing uses Foundation's
+/// built-in CommonMark/GFM parser (`AttributedString(markdown:)`), which emits
+/// `presentationIntent` metadata for headings, lists, code blocks, quotes,
+/// tables, dividers and inline styling. SwiftUI's `Text` only renders inline
+/// attributes, so this file also walks the intent tree and renders the block
+/// structure with native SwiftUI views (no third-party dependencies).
 enum MarkdownRenderer {
+	enum ColumnAlignment: Equatable {
+		case left, center, right
+	}
+
+	struct ListItem: Equatable {
+		let marker: String
+		let blocks: [Block]
+	}
+
+	struct TableRow: Equatable {
+		let header: Bool
+		let cells: [AttributedString]
+	}
+
 	indirect enum Block: Equatable {
-		case heading(level: Int, text: String)
-		case paragraph(String)
+		case heading(level: Int, content: AttributedString)
+		case paragraph(AttributedString)
 		case code(language: String?, text: String)
-		case listItem(level: Int, marker: String, text: String)
+		case list(ordered: Bool, items: [ListItem])
 		case quote([Block])
+		case table(columns: [ColumnAlignment], rows: [TableRow])
 		case divider
 	}
 
 	private final class BlockBox: NSObject {
 		let blocks: [Block]
 		init(_ blocks: [Block]) { self.blocks = blocks }
+	}
+
+	private final class IntentNode {
+		let kind: PresentationIntent.Kind
+		let identity: Int
+		var children: [IntentNode] = []
+		var text = AttributedString()
+
+		init(kind: PresentationIntent.Kind, identity: Int) {
+			self.kind = kind
+			self.identity = identity
+		}
 	}
 
 	private static let cache: NSCache<NSString, NSAttributedString> = {
@@ -30,8 +60,9 @@ enum MarkdownRenderer {
 		return c
 	}()
 
-	/// Inline markdown (bold / italic / inline code / links), preserving
-	/// whitespace and newlines. Used inside block renderers and tests.
+	/// Inline-only markdown (bold / italic / inline code / links), preserving
+	/// whitespace and newlines. Kept for callers that only need a single
+	/// attributed line; block rendering uses `parseBlocks` instead.
 	static func render(_ source: String) -> AttributedString {
 		let key = source as NSString
 		if let cached = cache.object(forKey: key) {
@@ -60,7 +91,26 @@ enum MarkdownRenderer {
 		return attr
 	}
 
-	// MARK: - Block parsing
+	/// Apply inline styles that SwiftUI `Text` doesn't infer from
+	/// `inlinePresentationIntent`: monospaced inline code and strikethrough.
+	static func styledInline(_ attr: AttributedString, codeFont: Font) -> AttributedString {
+		let codeRanges = attr.runs.compactMap { run in
+			run.inlinePresentationIntent?.contains(.code) == true ? run.range : nil
+		}
+		let strikeRanges = attr.runs.compactMap { run in
+			run.inlinePresentationIntent?.contains(.strikethrough) == true ? run.range : nil
+		}
+		var out = attr
+		for range in codeRanges { out[range].font = codeFont }
+		for range in strikeRanges { out[range].strikethroughStyle = .single }
+		return out
+	}
+
+	static func plainText(_ attr: AttributedString) -> String {
+		String(attr.characters)
+	}
+
+	// MARK: - Block parsing (Foundation CommonMark/GFM → intent tree → blocks)
 
 	static func parseBlocks(_ source: String) -> [Block] {
 		let key = source as NSString
@@ -73,188 +123,157 @@ enum MarkdownRenderer {
 	}
 
 	private static func parse(_ source: String) -> [Block] {
-		let lines = source.components(separatedBy: "\n")
-		var blocks: [Block] = []
-		var listIndents: [Int] = []
-		var i = 0
-
-		func append(_ block: Block) {
-			blocks.append(block)
-			if case .listItem = block {} else { listIndents.removeAll() }
+		let attr: AttributedString
+		do {
+			attr = try AttributedString(
+				markdown: source,
+				options: .init(
+					allowsExtendedAttributes: true,
+					interpretedSyntax: .full,
+					failurePolicy: .returnPartiallyParsedIfPossible
+				)
+			)
+		} catch {
+			return [.paragraph(AttributedString(source))]
 		}
+		return buildBlocks(from: attr)
+	}
 
-		while i < lines.count {
-			let line = lines[i]
-			let trimmed = line.trimmingCharacters(in: .whitespaces)
-			if trimmed.isEmpty {
-				i += 1
-				continue
+	private static func buildBlocks(from attr: AttributedString) -> [Block] {
+		// Virtual root whose `children` mirror the top-level block sequence.
+		let root = IntentNode(kind: .paragraph, identity: 0)
+		var nodes: [Int: IntentNode] = [:]
+		var rawParagraph: IntentNode?
+		var nextSyntheticIdentity = -1
+
+		for run in attr.runs {
+			var slice = AttributedString(attr[run.range])
+			// Keep only inline attributes on leaf text; block structure lives in
+			// the tree below.
+			for inlineRun in slice.runs {
+				slice[inlineRun.range].presentationIntent = nil
 			}
-
-			// Fenced code block (``` or ~~~).
-			let unindented = String(line.drop(while: { $0 == " " || $0 == "\t" }))
-			if unindented.hasPrefix("```") || unindented.hasPrefix("~~~") {
-				let fence = unindented.hasPrefix("```") ? "```" : "~~~"
-				let lang = String(unindented.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-				var codeLines: [String] = []
-				i += 1
-				while i < lines.count {
-					let t = String(lines[i].drop(while: { $0 == " " || $0 == "\t" }))
-					if t.hasPrefix(fence) {
-						i += 1
-						break
-					}
-					codeLines.append(lines[i])
-					i += 1
+			guard let intent = run.presentationIntent, !intent.components.isEmpty else {
+				// Raw HTML / unknown blocks: group consecutive runs into a paragraph.
+				if rawParagraph == nil {
+					let node = IntentNode(kind: .paragraph, identity: nextSyntheticIdentity)
+					nextSyntheticIdentity -= 1
+					root.children.append(node)
+					rawParagraph = node
 				}
-				append(.code(language: lang.isEmpty ? nil : lang, text: codeLines.joined(separator: "\n")))
+				rawParagraph?.text.append(slice)
 				continue
 			}
-
-			if let (level, text) = heading(line) {
-				append(.heading(level: level, text: text))
-				i += 1
-				continue
-			}
-
-			if isDivider(trimmed) {
-				append(.divider)
-				i += 1
-				continue
-			}
-
-			// Blockquote: collect consecutive "> " lines and parse recursively.
-			if trimmed.hasPrefix(">") {
-				var quoteLines: [String] = []
-				while i < lines.count {
-					let t = lines[i].trimmingCharacters(in: .whitespaces)
-					if t.hasPrefix(">") {
-						var s = t.dropFirst()
-						if s.hasPrefix(" ") { s = s.dropFirst() }
-						quoteLines.append(String(s))
-						i += 1
-					} else {
-						break
-					}
-				}
-				append(.quote(parse(quoteLines.joined(separator: "\n"))))
-				continue
-			}
-
-			if let item = listItem(line) {
-				let indent = item.indent
-				let level: Int
-				if listIndents.isEmpty {
-					listIndents = [indent]
-					level = 0
-				} else if indent > listIndents.last! {
-					listIndents.append(indent)
-					level = listIndents.count - 1
+			rawParagraph = nil
+			// `components` is ordered innermost → outermost; walk outer → inner so
+			// parents are created before their children.
+			var parent = root
+			for component in intent.components.reversed() {
+				let node: IntentNode
+				if let existing = nodes[component.identity] {
+					node = existing
 				} else {
-					while listIndents.count > 1 && indent < listIndents.last! { listIndents.removeLast() }
-					if indent > listIndents.last! { listIndents.append(indent) }
-					level = max(0, listIndents.count - 1)
+					node = IntentNode(kind: component.kind, identity: component.identity)
+					nodes[component.identity] = node
+					parent.children.append(node)
 				}
-				var text = item.text
-				i += 1
-				// Lazy continuation lines belonging to this item.
-				while i < lines.count {
-					let t = lines[i].trimmingCharacters(in: .whitespaces)
-					if t.isEmpty || isBlockStart(lines[i]) { break }
-					text += "\n" + t
-					i += 1
-				}
-				append(.listItem(level: level, marker: item.marker, text: text))
-				continue
+				parent = node
 			}
+			parent.text.append(slice)
+		}
+		return convert(root.children)
+	}
 
-			// Paragraph: consecutive plain lines until blank or another block.
-			var paraLines = [line]
-			i += 1
-			while i < lines.count {
-				let t = lines[i].trimmingCharacters(in: .whitespaces)
-				if t.isEmpty || isBlockStart(lines[i]) { break }
-				paraLines.append(lines[i])
-				i += 1
+	private static func convert(_ nodes: [IntentNode]) -> [Block] {
+		var blocks: [Block] = []
+		for node in nodes {
+			switch node.kind {
+			case .paragraph:
+				blocks.append(.paragraph(node.text))
+			case .header(let level):
+				blocks.append(.heading(level: level, content: node.text))
+			case .codeBlock(let languageHint):
+				var code = String(node.text.characters)
+				if code.hasSuffix("\n") { code.removeLast() }
+				blocks.append(.code(language: languageHint, text: code))
+			case .blockQuote:
+				blocks.append(.quote(convert(node.children)))
+			case .orderedList:
+				blocks.append(.list(ordered: true, items: listItems(node.children, ordered: true)))
+			case .unorderedList:
+				blocks.append(.list(ordered: false, items: listItems(node.children, ordered: false)))
+			case .thematicBreak:
+				blocks.append(.divider)
+			case .table(let columns):
+				blocks.append(tableBlock(node, columns: columns))
+			case .listItem, .tableHeaderRow, .tableRow, .tableCell:
+				// Defensive fallback if a container appears without its parent.
+				blocks.append(contentsOf: convert(node.children))
+			default:
+				blocks.append(contentsOf: convert(node.children))
 			}
-			append(.paragraph(paraLines.joined(separator: "\n")))
 		}
 		return blocks
 	}
 
-	private static func isBlockStart(_ line: String) -> Bool {
-		let trimmed = line.trimmingCharacters(in: .whitespaces)
-		if trimmed.isEmpty { return true }
-		let unindented = String(line.drop(while: { $0 == " " || $0 == "\t" }))
-		if unindented.hasPrefix("```") || unindented.hasPrefix("~~~") { return true }
-		if heading(line) != nil { return true }
-		if isDivider(trimmed) { return true }
-		if trimmed.hasPrefix(">") { return true }
-		if listItem(line) != nil { return true }
-		return false
+	private static func listItems(_ nodes: [IntentNode], ordered: Bool) -> [ListItem] {
+		var items: [ListItem] = []
+		for node in nodes {
+			guard case .listItem(let ordinal) = node.kind else { continue }
+			var blocks = convert(node.children)
+			var marker = ordered ? "\(ordinal)." : "•"
+			// GFM task list: `- [ ] todo` / `- [x] done` (parser leaves the
+			// checkbox as literal text at the start of the first paragraph).
+			if case .paragraph(let attr)? = blocks.first {
+				let text = String(attr.characters)
+				let lower = text.lowercased()
+				if lower.hasPrefix("[ ] ") || lower.hasPrefix("[x] ") {
+					marker = lower.hasPrefix("[x] ") ? "☑" : "☐"
+					let rest = String(text.dropFirst(4))
+					blocks[0] = .paragraph(AttributedString(rest))
+				}
+			}
+			items.append(ListItem(marker: marker, blocks: blocks))
+		}
+		return items
 	}
 
-	/// ATX heading: one to six `#` at line start. A space after the hashes is
-	/// optional so CJK text like `#标题` also renders as a heading.
-	private static func heading(_ line: String) -> (Int, String)? {
-		let trimmed = line.trimmingCharacters(in: .whitespaces)
-		guard trimmed.hasPrefix("#") else { return nil }
-		let hashes = trimmed.prefix(while: { $0 == "#" }).count
-		guard hashes >= 1 && hashes <= 6 else { return nil }
-		var content = String(trimmed.dropFirst(hashes)).trimmingCharacters(in: .whitespaces)
-		guard !content.isEmpty else { return nil }
-		// Strip optional closing hashes preceded by whitespace (`## Title ##`).
-		if let r = content.range(of: #"\s+#+\s*$"#, options: .regularExpression) {
-			content = String(content[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+	private static func tableBlock(_ node: IntentNode, columns: [PresentationIntent.TableColumn]) -> Block {
+		var alignments = columns.map { mapAlignment($0.alignment) }
+		var rows: [TableRow] = []
+		for child in node.children {
+			let header: Bool
+			switch child.kind {
+			case .tableHeaderRow: header = true
+			case .tableRow: header = false
+			default: continue
+			}
+			var cells: [AttributedString] = []
+			for cell in child.children {
+				guard case .tableCell = cell.kind else { continue }
+				cells.append(cell.text)
+			}
+			rows.append(TableRow(header: header, cells: cells))
 		}
-		guard !content.isEmpty else { return nil }
-		return (hashes, content)
+		let columnCount = max(alignments.count, rows.map { $0.cells.count }.max() ?? 0)
+		while alignments.count < columnCount { alignments.append(.left) }
+		if columnCount > 0 {
+			rows = rows.map { row in
+				guard row.cells.count < columnCount else { return row }
+				return TableRow(header: row.header,
+								cells: row.cells + Array(repeating: AttributedString(), count: columnCount - row.cells.count))
+			}
+		}
+		return .table(columns: alignments, rows: rows)
 	}
 
-	private static func isDivider(_ trimmed: String) -> Bool {
-		let compact = trimmed.filter { !$0.isWhitespace }
-		guard compact.count >= 3, let first = compact.first, "-*_".contains(first) else { return false }
-		return compact.allSatisfy { $0 == first }
-	}
-
-	private static func listItem(_ line: String) -> (indent: Int, marker: String, text: String)? {
-		var indent = 0
-		var idx = line.startIndex
-		while idx < line.endIndex {
-			let ch = line[idx]
-			if ch == " " { indent += 1; idx = line.index(after: idx) }
-			else if ch == "\t" { indent += 4; idx = line.index(after: idx) }
-			else { break }
+	private static func mapAlignment(_ alignment: PresentationIntent.TableColumn.Alignment) -> ColumnAlignment {
+		switch alignment {
+		case .left: return .left
+		case .center: return .center
+		case .right: return .right
+		default: return .left
 		}
-		let rest = line[idx...]
-		guard let first = rest.first else { return nil }
-
-		var marker = ""
-		var content: Substring
-		if first == "-" || first == "*" || first == "+" {
-			let after = rest.index(after: rest.startIndex)
-			guard after < rest.endIndex, rest[after] == " " || rest[after] == "\t" else { return nil }
-			content = rest[rest.index(after: after)...]
-			marker = "•"
-		} else if first.isNumber {
-			let digits = rest.prefix(while: { $0.isNumber })
-			let afterDigits = rest.index(rest.startIndex, offsetBy: digits.count)
-			guard afterDigits < rest.endIndex, rest[afterDigits] == "." || rest[afterDigits] == ")" else { return nil }
-			let afterMarker = rest.index(after: afterDigits)
-			guard afterMarker < rest.endIndex, rest[afterMarker] == " " || rest[afterMarker] == "\t" else { return nil }
-			content = rest[rest.index(after: afterMarker)...]
-			marker = "\(digits)."
-		} else {
-			return nil
-		}
-		let text = content.trimmingCharacters(in: .whitespaces)
-		// Task list checkboxes.
-		if text.hasPrefix("[ ] ") || text.lowercased().hasPrefix("[x] ") {
-			let checked = text.lowercased().hasPrefix("[x] ")
-			marker = checked ? "☑" : "☐"
-			return (indent, marker, String(text.dropFirst(4)))
-		}
-		return (indent, marker, text)
 	}
 }
 
@@ -265,7 +284,7 @@ struct MarkdownView: View {
 
 	var body: some View {
 		let blocks = MarkdownRenderer.parseBlocks(source)
-		VStack(alignment: .leading, spacing: 6) {
+		VStack(alignment: .leading, spacing: 8) {
 			ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
 				MarkdownBlockView(block: block)
 			}
@@ -279,13 +298,13 @@ private struct MarkdownBlockView: View {
 
 	var body: some View {
 		switch block {
-		case .heading(let level, let text):
-			Text(MarkdownRenderer.render(text))
+		case .heading(let level, let content):
+			Text(MarkdownRenderer.styledInline(content, codeFont: .system(size: headingCodeSize(level), design: .monospaced)))
 				.font(headingFont(level))
 				.fontWeight(.bold)
 				.fixedSize(horizontal: false, vertical: true)
-		case .paragraph(let text):
-			Text(MarkdownRenderer.render(text))
+		case .paragraph(let content):
+			Text(MarkdownRenderer.styledInline(content, codeFont: .system(.body, design: .monospaced)))
 				.font(.body)
 				.fixedSize(horizontal: false, vertical: true)
 		case .code(let language, let code):
@@ -302,18 +321,8 @@ private struct MarkdownBlockView: View {
 				}
 				.background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
 			}
-		case .listItem(let level, let marker, let text):
-			HStack(alignment: .firstTextBaseline, spacing: 6) {
-				Text(marker)
-					.font(.body.monospacedDigit())
-					.foregroundStyle(.secondary)
-					.frame(minWidth: 18, alignment: .trailing)
-				Text(MarkdownRenderer.render(text))
-					.font(.body)
-					.fixedSize(horizontal: false, vertical: true)
-					.frame(maxWidth: .infinity, alignment: .leading)
-			}
-			.padding(.leading, CGFloat(min(level, 4)) * 16)
+		case .list(let ordered, let items):
+			MarkdownListView(ordered: ordered, items: items)
 		case .quote(let blocks):
 			VStack(alignment: .leading, spacing: 6) {
 				ForEach(Array(blocks.enumerated()), id: \.offset) { _, inner in
@@ -326,6 +335,8 @@ private struct MarkdownBlockView: View {
 					.fill(Color.secondary.opacity(0.35))
 					.frame(width: 3)
 			}
+		case .table(let columns, let rows):
+			MarkdownTableView(columns: columns, rows: rows)
 		case .divider:
 			Divider()
 		}
@@ -337,6 +348,131 @@ private struct MarkdownBlockView: View {
 		case 2: return .title3
 		case 3: return .headline
 		default: return .subheadline
+		}
+	}
+
+	private func headingCodeSize(_ level: Int) -> CGFloat {
+		switch level {
+		case 1: return 20
+		case 2: return 18
+		case 3: return 16
+		default: return 14
+		}
+	}
+}
+
+private struct MarkdownListView: View {
+	let ordered: Bool
+	let items: [MarkdownRenderer.ListItem]
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 5) {
+			ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+				HStack(alignment: .firstTextBaseline, spacing: 6) {
+					Text(item.marker)
+						.font(ordered ? .body.monospacedDigit() : .body)
+						.foregroundStyle(.secondary)
+						.frame(minWidth: 18, alignment: .trailing)
+					VStack(alignment: .leading, spacing: 5) {
+						ForEach(Array(item.blocks.enumerated()), id: \.offset) { _, inner in
+							MarkdownBlockView(block: inner)
+						}
+					}
+					.frame(maxWidth: .infinity, alignment: .leading)
+				}
+			}
+		}
+	}
+}
+
+private struct MarkdownTableView: View {
+	let columns: [MarkdownRenderer.ColumnAlignment]
+	let rows: [MarkdownRenderer.TableRow]
+
+	var body: some View {
+		ScrollView(.horizontal, showsIndicators: true) {
+			Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+				ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+					MarkdownTableRowView(row: row, columns: columns)
+				}
+			}
+			.clipShape(RoundedRectangle(cornerRadius: 8))
+			.overlay(
+				RoundedRectangle(cornerRadius: 8)
+					.stroke(Color.secondary.opacity(0.25), lineWidth: 0.5)
+			)
+		}
+	}
+}
+
+private struct MarkdownTableRowView: View {
+	let row: MarkdownRenderer.TableRow
+	let columns: [MarkdownRenderer.ColumnAlignment]
+
+	var body: some View {
+		GridRow {
+			ForEach(Array(row.cells.enumerated()), id: \.offset) { col, cell in
+				MarkdownTableCell(attr: cell, header: row.header, alignment: alignment(col))
+					.gridColumnAlignment(alignment(col).horizontalAlignment)
+			}
+		}
+	}
+
+	private func alignment(_ col: Int) -> MarkdownRenderer.ColumnAlignment {
+		col < columns.count ? columns[col] : .left
+	}
+}
+
+private struct MarkdownTableCell: View {
+	let attr: AttributedString
+	let header: Bool
+	let alignment: MarkdownRenderer.ColumnAlignment
+
+	var body: some View {
+		cellText
+			.fontWeight(header ? .semibold : .regular)
+			.multilineTextAlignment(alignment.textAlignment)
+			.fixedSize(horizontal: false, vertical: true)
+			.frame(minWidth: 48, maxWidth: 220, alignment: alignment.frameAlignment)
+			.padding(.horizontal, 8)
+			.padding(.vertical, 6)
+			.background(header ? Color.secondary.opacity(0.12) : Color.clear)
+			.overlay(alignment: .trailing) {
+				Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5)
+			}
+			.overlay(alignment: .bottom) {
+				Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+			}
+	}
+
+	private var cellText: Text {
+		let styled = MarkdownRenderer.styledInline(attr, codeFont: .system(.footnote, design: .monospaced))
+		return Text(styled).font(.footnote)
+	}
+}
+
+private extension MarkdownRenderer.ColumnAlignment {
+	var horizontalAlignment: HorizontalAlignment {
+		switch self {
+		case .left: return .leading
+		case .center: return .center
+		case .right: return .trailing
+		}
+	}
+
+	var textAlignment: TextAlignment {
+		switch self {
+		case .left: return .leading
+		case .center: return .center
+		case .right: return .trailing
+		}
+	}
+
+	var frameAlignment: Alignment {
+		switch self {
+		case .left: return .leading
+		case .center: return .center
+		case .right: return .trailing
 		}
 	}
 }

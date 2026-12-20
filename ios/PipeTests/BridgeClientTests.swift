@@ -496,7 +496,7 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(String(plain.characters), "just text, 2 < 3")
 	}
 
-	func testMarkdownBlocksHeadingsListsAndCode() {
+	func testMarkdownBlocksFromFoundationIntentTree() {
 		let md = """
 		# Title
 		## Sub ##
@@ -515,35 +515,102 @@ final class BridgeClientTests: XCTestCase {
 		```
 
 		> quoted
+		> - quoted item
 
 		---
 		last
 		"""
 		let blocks = MarkdownRenderer.parseBlocks(md)
-		let expected: [MarkdownRenderer.Block] = [
-			.heading(level: 1, text: "Title"),
-			.heading(level: 2, text: "Sub"),
-			.paragraph("Intro **bold**"),
-			.listItem(level: 0, marker: "•", text: "one"),
-			.listItem(level: 0, marker: "•", text: "two"),
-			.listItem(level: 1, marker: "•", text: "nested"),
-			.listItem(level: 0, marker: "1.", text: "first"),
-			.listItem(level: 0, marker: "2.", text: "second"),
-			.code(language: "swift", text: "let x = 1"),
-			.quote([.paragraph("quoted")]),
-			.divider,
-			.paragraph("last"),
-		]
-		XCTAssertEqual(blocks, expected)
+		XCTAssertEqual(blocks.count, 9)
+		if case .heading(let level, let content) = blocks[0] {
+			XCTAssertEqual(level, 1)
+			XCTAssertEqual(MarkdownRenderer.plainText(content), "Title")
+		} else { XCTFail("expected h1") }
+		if case .heading(let level, let content) = blocks[1] {
+			XCTAssertEqual(level, 2)
+			XCTAssertEqual(MarkdownRenderer.plainText(content), "Sub")
+		} else { XCTFail("expected h2") }
+		if case .paragraph(let content) = blocks[2] {
+			XCTAssertEqual(MarkdownRenderer.plainText(content), "Intro bold")
+			XCTAssertTrue(content.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+		} else { XCTFail("expected paragraph") }
+		if case .list(let ordered, let items) = blocks[3] {
+			XCTAssertFalse(ordered)
+			XCTAssertEqual(items.count, 2)
+			XCTAssertEqual(items[0].marker, "•")
+			if case .paragraph(let c) = items[0].blocks.first {
+				XCTAssertEqual(MarkdownRenderer.plainText(c), "one")
+			} else { XCTFail("expected item paragraph") }
+			XCTAssertEqual(items[1].blocks.count, 2, "second item has paragraph + nested list")
+			if case .list(let nestedOrdered, let nested) = items[1].blocks[1] {
+				XCTAssertFalse(nestedOrdered)
+				XCTAssertEqual(nested.count, 1)
+				XCTAssertEqual(nested[0].marker, "•")
+			} else { XCTFail("expected nested list") }
+		} else { XCTFail("expected list") }
+		if case .list(let ordered, let items) = blocks[4] {
+			XCTAssertTrue(ordered)
+			XCTAssertEqual(items.map(\.marker), ["1.", "2."])
+		} else { XCTFail("expected ordered list") }
+		XCTAssertEqual(blocks[5], .code(language: "swift", text: "let x = 1"))
+		if case .quote(let inner) = blocks[6] {
+			XCTAssertEqual(inner.count, 2)
+			if case .paragraph(let c) = inner[0] {
+				XCTAssertEqual(MarkdownRenderer.plainText(c), "quoted")
+			} else { XCTFail("expected quote paragraph") }
+			if case .list(_, let items) = inner[1] {
+				XCTAssertEqual(items.count, 1)
+			} else { XCTFail("expected list inside quote") }
+		} else { XCTFail("expected quote") }
+		XCTAssertEqual(blocks[7], .divider)
+		if case .paragraph(let content) = blocks[8] {
+			XCTAssertEqual(MarkdownRenderer.plainText(content), "last")
+		} else { XCTFail("expected trailing paragraph") }
 	}
 
-	func testMarkdownHeadingWithoutSpaceAndTaskList() {
-		let blocks = MarkdownRenderer.parseBlocks("#标题\n\n- [ ] todo\n- [x] done")
-		XCTAssertEqual(blocks, [
-			.heading(level: 1, text: "标题"),
-			.listItem(level: 0, marker: "☐", text: "todo"),
-			.listItem(level: 0, marker: "☑", text: "done"),
-		])
+	func testMarkdownTablesTaskListsSetextAndFallbacks() {
+		let md = """
+		Title
+		=====
+
+		- [ ] todo
+		- [x] done
+
+		| Left | Center | Right |
+		|:-----|:------:|------:|
+		| **a** | b | `c` |
+
+		~~strike~~ and [link](https://example.com)
+		"""
+		let blocks = MarkdownRenderer.parseBlocks(md)
+		if case .heading(let level, let content) = blocks[0] {
+			XCTAssertEqual(level, 1)
+			XCTAssertEqual(MarkdownRenderer.plainText(content), "Title")
+		} else { XCTFail("expected setext heading") }
+		if case .list(let ordered, let items) = blocks[1] {
+			XCTAssertFalse(ordered)
+			XCTAssertEqual(items.map(\.marker), ["☐", "☑"])
+			if case .paragraph(let c) = items[0].blocks.first {
+				XCTAssertEqual(MarkdownRenderer.plainText(c), "todo")
+			} else { XCTFail("expected task paragraph") }
+		} else { XCTFail("expected task list") }
+		if case .table(let columns, let rows) = blocks[2] {
+			XCTAssertEqual(columns, [.left, .center, .right])
+			XCTAssertEqual(rows.count, 2)
+			XCTAssertTrue(rows[0].header)
+			XCTAssertEqual(rows[0].cells.map(MarkdownRenderer.plainText), ["Left", "Center", "Right"])
+			XCTAssertFalse(rows[1].header)
+			XCTAssertEqual(rows[1].cells.map(MarkdownRenderer.plainText), ["a", "b", "c"])
+		} else { XCTFail("expected table") }
+		if case .paragraph(let content) = blocks[3] {
+			let plain = MarkdownRenderer.plainText(content)
+			XCTAssertEqual(plain, "strike and link")
+			XCTAssertTrue(content.runs.contains { $0.link?.absoluteString == "https://example.com" })
+			let styled = MarkdownRenderer.styledInline(content, codeFont: .system(.body, design: .monospaced))
+			XCTAssertTrue(styled.runs.contains { $0.strikethroughStyle != nil })
+		} else { XCTFail("expected inline paragraph") }
+		// Cache returns the identical parsed structure.
+		XCTAssertEqual(MarkdownRenderer.parseBlocks(md), blocks)
 	}
 
 	func testReloadCommandAndNotice() {
