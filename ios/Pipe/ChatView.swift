@@ -15,8 +15,6 @@ struct ChatView: View {
 	@State private var showOfflineOverlay = false
 	@State private var offlineTask: Task<Void, Never>?
 	@State private var expanded: Set<String> = []
-	@State private var scrollTracker = TranscriptScrollTracker()
-	@State private var scrollRestoreY: CGFloat?
 	@State private var showSendMenu = false
 	@State private var pickedItems: [PhotosPickerItem] = []
 	@State private var pendingImages: [PendingImage] = []
@@ -42,32 +40,10 @@ struct ChatView: View {
 		static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 	}
 
-	private struct PendingPrepend {
-		let anchorId: String
-		let anchorMinY: CGFloat
-		let oldItemCount: Int
-	}
-
-	struct ScrollMetrics: Equatable {
-		let offsetY: CGFloat
-	}
-
-	private final class TranscriptScrollTracker {
-		var frames: [String: CGRect] = [:]
-		var metrics: ScrollMetrics?
-		var pendingPrepend: PendingPrepend?
-		var restoreWorkItem: DispatchWorkItem?
-	}
-
 	private struct PendingImage: Identifiable {
 		let id = UUID()
 		let thumb: UIImage
 		let data: Data
-	}
-
-	private struct TopOffsetKey: PreferenceKey {
-		static var defaultValue: CGFloat = 0
-		static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 	}
 
 	private func usageColor(_ u: UsageInfo) -> Color {
@@ -175,53 +151,7 @@ struct ChatView: View {
 	}
 
 	private func requestOlder() {
-		let anchor = currentTopVisibleAnchor()
-		let oldCount = client.chatItems.count
-		if client.loadOlder() {
-			if let anchor {
-				scrollTracker.pendingPrepend = PendingPrepend(
-					anchorId: anchor.id,
-					anchorMinY: anchor.minY,
-					oldItemCount: oldCount
-				)
-			}
-		}
-	}
-
-	/// Topmost row currently visible in the viewport + its viewport-relative Y.
-	private func currentTopVisibleAnchor() -> (id: String, minY: CGFloat)? {
-		for item in client.chatItems {
-			guard let rect = scrollTracker.frames[item.id] else { continue }
-			if rect.maxY > 1 && rect.minY < viewportHeight - 1 {
-				return (item.id, rect.minY)
-			}
-		}
-		return nil
-	}
-
-	/// Older messages are about to appear above the viewport. Wait for the
-	/// prepended layout to settle, then scroll by the exact amount the anchor
-	/// row moved so the visible content stays at the same screen position.
-	private func schedulePrependRestoreIfNeeded() {
-		guard let pending = scrollTracker.pendingPrepend,
-			  !client.histLoading,
-			  client.chatItems.count > pending.oldItemCount else { return }
-		scrollTracker.restoreWorkItem?.cancel()
-		let work = DispatchWorkItem {
-			guard let pending = scrollTracker.pendingPrepend,
-				  !client.histLoading,
-				  client.chatItems.count > pending.oldItemCount,
-				  let rect = scrollTracker.frames[pending.anchorId],
-				  let metrics = scrollTracker.metrics else { return }
-			let delta = rect.minY - pending.anchorMinY
-			if abs(delta) > 0.5 {
-				scrollTracker.pendingPrepend = nil
-				scrollTracker.restoreWorkItem = nil
-				scrollRestoreY = metrics.offsetY + delta
-			}
-		}
-		scrollTracker.restoreWorkItem = work
-		DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+		_ = client.loadOlder()
 	}
 
 	/// Load/release decoded image bitmaps based on which rows are near the viewport.
@@ -249,33 +179,15 @@ struct ChatView: View {
 		ZStack {
 			ScrollViewReader { proxy in
 				ScrollView {
-					// Non-lazy VStack keeps scrollTo / prepend anchoring reliable;
-					// image bitmap loading is driven by per-row frame visibility.
+					// Inverted transcript (like Telegram iOS): the ScrollView and each
+					// row are rotated 180°, so layout index 0 (newest message) sits at
+					// the visual bottom. Older history is appended at the layout tail
+					// (visual top), so prepending never shifts existing content and
+					// needs no scrollTo/offset compensation. Image visibility is
+					// driven by per-row frame reporting.
 					VStack(alignment: .leading, spacing: 10) {
-						if client.histLoading {
-							HStack(spacing: 6) {
-								Spacer()
-								ProgressView().controlSize(.small)
-								Text("Loading older…").font(.caption).foregroundStyle(.secondary)
-								Spacer()
-							}
-							.accessibilityIdentifier("historyOlderLoading")
-						} else if client.histHasMore {
-							Button { requestOlder() } label: {
-								HStack(spacing: 4) {
-									Image(systemName: "chevron.up")
-									Text("Load earlier messages")
-								}
-								.font(.caption)
-								.foregroundStyle(.secondary)
-								.frame(maxWidth: .infinity)
-								.padding(.vertical, 6)
-								.contentShape(Rectangle())
-							}
-							.buttonStyle(.plain)
-							.accessibilityIdentifier("loadEarlierButton")
-						}
-						ForEach(Array(client.chatItems.enumerated()), id: \.element.id) { index, item in
+						Color.clear.frame(height: 1).id(Self.bottomAnchorID)
+						ForEach(Array(client.chatItems.enumerated().reversed()), id: \.element.id) { index, item in
 							let followsUser = index > 0 && client.chatItems[index - 1].kind == .user && item.kind != .user
 							ChatRow(item: item,
 									isExpanded: expanded.contains(item.id),
@@ -283,6 +195,7 @@ struct ChatView: View {
 									onOpenImage: { img in openImagePreview(img) })
 								.equatable()
 								.padding(.top, followsUser ? 8 : 0)
+								.rotationEffect(.degrees(180))
 								.id(item.id)
 								.background(
 									GeometryReader { geo in
@@ -293,34 +206,16 @@ struct ChatView: View {
 									}
 								)
 						}
-						Color.clear.frame(height: 1).id(Self.bottomAnchorID)
 					}
 					.onPreferenceChange(ItemFrameKey.self) { frames in
-						scrollTracker.frames = frames
 						updateVisibleItems(frames)
 					}
 					.padding(12)
 					.blur(radius: showOfflineOverlay ? 2.5 : 0)
-					.background(
-						GeometryReader { geo in
-							Color.clear.preference(key: TopOffsetKey.self, value: geo.frame(in: .named("chat")).minY)
-						}
-					)
 				}
+				.rotationEffect(.degrees(180))
 				.coordinateSpace(name: "chat")
-				.modifier(ScrollMetricsReporter { metrics in
-					scrollTracker.metrics = metrics
-					schedulePrependRestoreIfNeeded()
-				})
-				.pipeScrollPositionRestore($scrollRestoreY)
 				.scrollDismissesKeyboard(.immediately)
-				// Layout anchored to the bottom: initial position is the latest message
-				// and content growth (streaming) stays pinned at the bottom.
-				.defaultScrollAnchor(.bottom)
-				.onPreferenceChange(TopOffsetKey.self) { minY in
-					// Fallback for iOS 17: near the top of the transcript → fetch older.
-					if minY > -400 { requestOlder() }
-				}
 				.background(
 					GeometryReader { geo in
 						Color.clear.preference(key: ViewportHeightKey.self, value: geo.size.height)
@@ -357,20 +252,22 @@ struct ChatView: View {
 						.transition(.opacity)
 					}
 				}
-				.onChange(of: client.chatItems.count) { old, new in
-					if new <= old { scrollTracker.pendingPrepend = nil }
+			}
+			if client.histLoading {
+				HStack(spacing: 6) {
+					ProgressView().controlSize(.small)
+					Text("Loading older…")
+						.font(.caption)
+						.foregroundStyle(.secondary)
 				}
-				.onChange(of: client.histLoading) { _, loading in
-					guard !loading, scrollTracker.pendingPrepend != nil else { return }
-					schedulePrependRestoreIfNeeded()
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-						if scrollTracker.pendingPrepend != nil {
-							scrollTracker.restoreWorkItem?.cancel()
-							scrollTracker.restoreWorkItem = nil
-							scrollTracker.pendingPrepend = nil
-						}
-					}
-				}
+				.padding(.horizontal, 12)
+				.padding(.vertical, 6)
+				.background(Color(.systemBackground).opacity(0.94), in: Capsule())
+				.overlay(Capsule().stroke(Color.secondary.opacity(0.2), lineWidth: 0.5))
+				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+				.padding(.top, 6)
+				.allowsHitTesting(false)
+				.accessibilityIdentifier("historyOlderLoading")
 			}
 			if client.histInitialLoading && client.chatItems.isEmpty {
 				VStack(spacing: 8) {
@@ -804,68 +701,27 @@ struct ChatView: View {
 	}
 }
 
-/// Reports scroll offset + content height on iOS 18+.
-private struct ScrollMetricsReporter: ViewModifier {
-	let onChange: (ChatView.ScrollMetrics) -> Void
-
-	func body(content: Content) -> some View {
-		if #available(iOS 18.0, *) {
-			content.onScrollGeometryChange(for: ChatView.ScrollMetrics.self) { geo in
-				// ScrollPosition.scrollTo(y:) uses the content coordinate (0 = top),
-				// while ScrollGeometry.contentOffset includes the top content inset.
-				ChatView.ScrollMetrics(offsetY: geo.contentOffset.y + geo.contentInsets.top)
-			} action: { _, metrics in
-				onChange(metrics)
-			}
-		} else {
-			content
-		}
-	}
-}
-
-/// Restores an exact scroll offset (contentOffset.y) after prepending older
-/// history, using SwiftUI's own ScrollPosition so its layout/anchoring state
-/// stays in sync (direct UIScrollView manipulation gets overwritten by
-/// `.defaultScrollAnchor(.bottom)`).
-@available(iOS 18.0, *)
-private struct ScrollPositionRestoreModifier: ViewModifier {
-	@Binding var targetY: CGFloat?
-	@State private var position = ScrollPosition(idType: Never.self)
-
-	func body(content: Content) -> some View {
-		content
-			.scrollPosition($position)
-			.onChange(of: targetY) { _, y in
-				guard let y else { return }
-				targetY = nil
-				position.scrollTo(y: y)
-			}
-	}
-}
-
-extension View {
-	@ViewBuilder func pipeScrollPositionRestore(_ targetY: Binding<CGFloat?>) -> some View {
-		if #available(iOS 18.0, *) {
-			modifier(ScrollPositionRestoreModifier(targetY: targetY))
-		} else {
-			self
-		}
-	}
-}
-
 /// iOS 18+: near-top detection for infinite scroll-up pagination, driven by
 /// ScrollGeometry (reliable with any stack type).
 private struct NearTopLoader: ViewModifier {
 	let action: () -> Void
-	@State private var armed = false
+	@State private var armed = true
+
+	private struct Distance: Equatable {
+		let fromVisualTop: CGFloat
+	}
 
 	func body(content: Content) -> some View {
 		if #available(iOS 18.0, *) {
-			content.onScrollGeometryChange(for: CGFloat.self) { geo in
-				geo.visibleRect.minY
-			} action: { _, minY in
-				if minY > 500 { armed = true }
-				if armed && minY < 400 { action() }
+			content.onScrollGeometryChange(for: Distance.self) { geo in
+				// The transcript is vertically flipped: layout bottom == visual top.
+				Distance(fromVisualTop: geo.contentSize.height - geo.visibleRect.maxY)
+			} action: { _, value in
+				if value.fromVisualTop > 80 { armed = true }
+				if armed && value.fromVisualTop <= 1 {
+					armed = false
+					action()
+				}
 			}
 		} else {
 			content
@@ -880,7 +736,8 @@ private struct ScrollEdgeReporter: ViewModifier {
 	func body(content: Content) -> some View {
 		if #available(iOS 18.0, *) {
 			content.onScrollGeometryChange(for: Bool.self) { geo in
-				geo.visibleRect.maxY >= geo.contentSize.height - 120
+				// Flipped transcript: visual bottom is the layout top.
+				geo.visibleRect.minY <= 120
 			} action: { _, atBottom in
 				onAtBottomChange(atBottom)
 			}
