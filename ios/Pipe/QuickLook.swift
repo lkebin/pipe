@@ -56,6 +56,7 @@ enum QuickLook {
 		top.present(nav, animated: true) {
 			// QLPreviewController adds its own content view late — keep the
 			// overlay button on top so it receives touches.
+			nav.setNavigationBarHidden(true, animated: false)
 			nav.view.bringSubviewToFront(close)
 		}
 	}
@@ -72,7 +73,17 @@ private final class DismissNotifier {
 	}
 }
 
-private final class PreviewNavController: UINavigationController {}
+private final class PreviewNavController: UINavigationController {
+	// QLPreviewController re-shows the host navigation bar (title + actions
+	// menu) during appearance; keep it hidden so the preview only shows the
+	// image, our top-left close button and QL's bottom toolbar (markup/share).
+	override func viewDidLayoutSubviews() {
+		super.viewDidLayoutSubviews()
+		if !isNavigationBarHidden {
+			setNavigationBarHidden(true, animated: false)
+		}
+	}
+}
 
 private final class ImagePreviewController: QLPreviewController, QLPreviewControllerDataSource {
 	private let url: URL
