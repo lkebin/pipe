@@ -215,6 +215,7 @@ struct ChatView: View {
 				}
 				.rotationEffect(.degrees(180))
 				.coordinateSpace(name: "chat")
+				.scrollIndicators(.hidden)
 				.scrollDismissesKeyboard(.immediately)
 				.background(
 					GeometryReader { geo in
@@ -230,6 +231,7 @@ struct ChatView: View {
 						withAnimation(.easeInOut(duration: 0.15)) { showScrollToBottom = !atBottom }
 					}
 				})
+				.modifier(TranscriptScrollIndicator())
 				.overlay(alignment: .bottomTrailing) {
 					if showScrollToBottom && !client.chatItems.isEmpty {
 						Button {
@@ -262,8 +264,9 @@ struct ChatView: View {
 				}
 				.padding(.horizontal, 12)
 				.padding(.vertical, 6)
-				.background(Color(.systemBackground).opacity(0.94), in: Capsule())
-				.overlay(Capsule().stroke(Color.secondary.opacity(0.2), lineWidth: 0.5))
+				.background(Color(.systemBackground), in: Capsule())
+				.overlay(Capsule().stroke(Color.secondary.opacity(0.25), lineWidth: 0.5))
+				.shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
 				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 				.padding(.top, 6)
 				.allowsHitTesting(false)
@@ -701,22 +704,108 @@ struct ChatView: View {
 	}
 }
 
+/// Custom right-edge scroll indicator. The transcript ScrollView is rotated
+/// 180° (Telegram-style inverted list), which mirrors UIKit's own indicator to
+/// the left edge; hiding it and drawing our own keeps the thumb on the right.
+private struct TranscriptScrollIndicator: ViewModifier {
+	private struct Metrics: Equatable {
+		let offsetFromVisualTop: CGFloat
+		let maxOffset: CGFloat
+		let trackHeight: CGFloat
+	}
+
+	@State private var thumbHeight: CGFloat = 0
+	@State private var thumbTop: CGFloat = 0
+	@State private var visible = false
+	@State private var hideWorkItem: DispatchWorkItem?
+
+	func body(content: Content) -> some View {
+		if #available(iOS 18.0, *) {
+			content
+				.onScrollGeometryChange(for: Metrics.self) { geo in
+					let track = geo.containerSize.height
+					let contentHeight = geo.contentSize.height
+					let maxOffset = max(0, contentHeight - track)
+					// Layout offset is top-based (0 = layout top = visual bottom).
+					let topOffset = geo.contentOffset.y + geo.contentInsets.top
+					return Metrics(offsetFromVisualTop: max(0, maxOffset - topOffset),
+								   maxOffset: maxOffset,
+								   trackHeight: track)
+				} action: { _, metrics in
+					update(metrics)
+				}
+				.overlay(alignment: .trailing) {
+					if visible && thumbHeight > 0 {
+						Capsule()
+							.fill(Color.secondary.opacity(0.55))
+							.frame(width: 3.5, height: thumbHeight)
+							.offset(y: thumbTop - max(0, metricsTrackHeight - thumbHeight) / 2)
+							.padding(.trailing, 2)
+							.allowsHitTesting(false)
+							.transition(.opacity)
+					}
+				}
+		} else {
+			content
+		}
+	}
+
+	@State private var metricsTrackHeight: CGFloat = 0
+
+	private func update(_ metrics: Metrics) {
+		hideWorkItem?.cancel()
+		guard metrics.maxOffset > 1, metrics.trackHeight > 8 else {
+			visible = false
+			return
+		}
+		let track = metrics.trackHeight
+		metricsTrackHeight = track
+		let thumb = min(track, max(36, track * track / max(track, track + metrics.maxOffset)))
+		let travel = max(0, track - thumb)
+		let fraction = min(1, max(0, metrics.offsetFromVisualTop / metrics.maxOffset))
+		thumbHeight = thumb
+		thumbTop = fraction * travel
+		visible = true
+		let work = DispatchWorkItem {
+			withAnimation(.easeOut(duration: 0.2)) { visible = false }
+		}
+		hideWorkItem = work
+		DispatchQueue.main.asyncAfter(deadline: .now() + 1.1, execute: work)
+	}
+}
+
 /// iOS 18+: near-top detection for infinite scroll-up pagination, driven by
 /// ScrollGeometry (reliable with any stack type).
 private struct NearTopLoader: ViewModifier {
 	let action: () -> Void
 	@State private var armed = true
+	@State private var lastContentHeight: CGFloat = -1
 
-	private struct Distance: Equatable {
+	private struct Metrics: Equatable {
+		let contentHeight: CGFloat
+		let containerHeight: CGFloat
 		let fromVisualTop: CGFloat
 	}
 
 	func body(content: Content) -> some View {
 		if #available(iOS 18.0, *) {
-			content.onScrollGeometryChange(for: Distance.self) { geo in
+			content.onScrollGeometryChange(for: Metrics.self) { geo in
 				// The transcript is vertically flipped: layout bottom == visual top.
-				Distance(fromVisualTop: geo.contentSize.height - geo.visibleRect.maxY)
+				Metrics(contentHeight: geo.contentSize.height,
+						containerHeight: geo.containerSize.height,
+						fromVisualTop: geo.contentSize.height - geo.visibleRect.maxY)
 			} action: { _, value in
+				let filled = value.contentHeight > value.containerHeight + 1
+				guard filled else {
+					// Not enough history to fill this screen (large display or very
+					// short rows): keep fetching pages until it fills or runs out.
+					if value.contentHeight != lastContentHeight {
+						lastContentHeight = value.contentHeight
+						action()
+					}
+					return
+				}
+				lastContentHeight = value.contentHeight
 				if value.fromVisualTop > 80 { armed = true }
 				if armed && value.fromVisualTop <= 1 {
 					armed = false

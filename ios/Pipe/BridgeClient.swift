@@ -303,7 +303,7 @@ final class BridgeClient: ObservableObject {
 	private func requestHistory(_ id: String, mode: String, before: String? = nil) {
 		let reqId = UUID().uuidString
 		pendingHistory[reqId] = (session: id, mode: mode)
-		var req: [String: Any] = ["type": "get_history", "sessionID": id, "limit": 100, "reqId": reqId]
+		var req: [String: Any] = ["type": "get_history", "sessionID": id, "limit": 50, "reqId": reqId]
 		if let b = before { req["before"] = b }
 		send(req)
 	}

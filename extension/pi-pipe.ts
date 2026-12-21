@@ -217,7 +217,7 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
-	const PAGE = 100;
+	const PAGE = 50;
 	// Tail pagination: latest `limit` entries (or the page before cursor `before`).
 	const buildPage = (branch: any[], limit: number, before?: string, summaries?: Map<string, string>) => {
 		let end = branch.length;
