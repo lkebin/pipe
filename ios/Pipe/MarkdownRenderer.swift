@@ -7,6 +7,22 @@ import UIKit
 /// tables, dividers and inline styling. SwiftUI's `Text` only renders inline
 /// attributes, so this file also walks the intent tree and renders the block
 /// structure with native SwiftUI views (no third-party dependencies).
+/// Colors taken from pi's built-in light/dark themes (`mdCode` violet).
+enum MarkdownPalette {
+	/// pi light theme: okhsl(295 60% 46%) → #7459B4
+	/// pi dark theme:  okhsl(295 50% 67%) → #A798D7
+	static let inlineCode: UIColor = UIColor { traits in
+		if traits.userInterfaceStyle == .dark {
+			return UIColor(red: 167.0 / 255.0, green: 152.0 / 255.0, blue: 215.0 / 255.0, alpha: 1)
+		}
+		return UIColor(red: 116.0 / 255.0, green: 89.0 / 255.0, blue: 180.0 / 255.0, alpha: 1)
+	}
+
+	static var inlineCodeColor: Color {
+		Color(uiColor: inlineCode)
+	}
+}
+
 enum MarkdownRenderer {
 	enum ColumnAlignment: Equatable {
 		case left, center, right
@@ -87,6 +103,7 @@ enum MarkdownRenderer {
 		}
 		for range in codeRanges {
 			attr[range].font = .system(.body, design: .monospaced)
+			attr[range].foregroundColor = MarkdownPalette.inlineCodeColor
 		}
 		cache.setObject(NSAttributedString(attr), forKey: key)
 		return attr
@@ -102,7 +119,10 @@ enum MarkdownRenderer {
 			run.inlinePresentationIntent?.contains(.strikethrough) == true ? run.range : nil
 		}
 		var out = attr
-		for range in codeRanges { out[range].font = codeFont }
+		for range in codeRanges {
+			out[range].font = codeFont
+			out[range].foregroundColor = MarkdownPalette.inlineCodeColor
+		}
 		for range in strikeRanges { out[range].strikethroughStyle = .single }
 		return out
 	}

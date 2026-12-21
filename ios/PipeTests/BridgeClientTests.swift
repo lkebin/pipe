@@ -613,6 +613,28 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(MarkdownRenderer.parseBlocks(md), blocks)
 	}
 
+	func testInlineCodeUsesPiLightAndDarkColors() {
+		func rgb(_ color: UIColor) -> (Int, Int, Int) {
+			var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+			color.getRed(&r, green: &g, blue: &b, alpha: &a)
+			return (Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+		}
+		let light = rgb(MarkdownPalette.inlineCode.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)))
+		let dark = rgb(MarkdownPalette.inlineCode.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)))
+		XCTAssertEqual(light.0, 0x74)
+		XCTAssertEqual(light.1, 0x59)
+		XCTAssertEqual(light.2, 0xB4)
+		XCTAssertEqual(dark.0, 0xA7)
+		XCTAssertEqual(dark.1, 0x98)
+		XCTAssertEqual(dark.2, 0xD7)
+
+		let attr = (try? AttributedString(markdown: "use `code` here", options: .init(interpretedSyntax: .full))) ?? AttributedString()
+		let styled = MarkdownRenderer.styledInline(attr, codeFont: .system(.body, design: .monospaced))
+		XCTAssertTrue(styled.runs.contains {
+			$0.inlinePresentationIntent?.contains(.code) == true && $0.foregroundColor != nil
+		}, "inline code runs should get the palette foreground color")
+	}
+
 	func testInitialHistoryLoadingFlag() {
 		let c = BridgeClient()
 		c.openSession("s1")
