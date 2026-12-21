@@ -41,8 +41,10 @@ enum QuickLook {
 		}, for: .touchUpInside)
 		nav.view.addSubview(close)
 		NSLayoutConstraint.activate([
-			close.topAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.topAnchor, constant: 10),
-			close.trailingAnchor.constraint(equalTo: nav.view.trailingAnchor, constant: -16),
+			// Top-left, vertically centered with QuickLook's 44pt title bar
+			// (whose center sits 22pt below the safe-area top).
+			close.leadingAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+			close.centerYAnchor.constraint(equalTo: nav.view.safeAreaLayoutGuide.topAnchor, constant: 22),
 			close.widthAnchor.constraint(equalToConstant: 48),
 			close.heightAnchor.constraint(equalToConstant: 48),
 		])
