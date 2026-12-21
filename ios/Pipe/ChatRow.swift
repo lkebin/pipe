@@ -31,8 +31,9 @@ struct ChatRow: View, Equatable {
 					}
 					if !item.text.isEmpty {
 						Text(item.text)
+							.foregroundStyle(PipeTheme.bodyColor)
 							.padding(10)
-							.background(Color.accentColor.opacity(item.pending.isEmpty ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 12))
+							.background(PipeTheme.userBubbleColor.opacity(item.pending.isEmpty ? 1 : 0.7), in: RoundedRectangle(cornerRadius: 12))
 							.opacity(item.pending.isEmpty ? 1 : 0.75)
 					}
 				}
@@ -63,7 +64,7 @@ struct ChatRow: View, Equatable {
 				Spacer()
 				Text(item.text)
 					.font(.caption)
-					.foregroundStyle(item.text.hasPrefix("✗") ? .red : .secondary)
+					.foregroundStyle(item.text.hasPrefix("✗") ? PipeTheme.errorColor : PipeTheme.mutedColor)
 					.multilineTextAlignment(.center)
 				Spacer()
 			}
@@ -78,7 +79,7 @@ struct ChatRow: View, Equatable {
 			Button { client.retryLocal(item.id) } label: {
 				Image(systemName: "exclamationmark.circle.fill")
 					.font(.system(size: 19))
-					.foregroundStyle(.red)
+					.foregroundStyle(PipeTheme.errorColor)
 					.frame(width: 24, height: 24)
 					.contentShape(Rectangle())
 			}
@@ -89,7 +90,7 @@ struct ChatRow: View, Equatable {
 		} else if !item.pending.isEmpty {
 			Image(systemName: item.pending == "steer" ? "arrow.turn.down.right" : "text.append")
 				.font(.system(size: 12, weight: .semibold))
-				.foregroundStyle(.secondary)
+				.foregroundStyle(PipeTheme.mutedColor)
 				.accessibilityLabel(item.pending == "steer" ? "Steer queued" : "Follow up queued")
 		} else if item.sendState == "sending" {
 			ProgressView()
@@ -119,16 +120,16 @@ struct ChatRow: View, Equatable {
 					   alignment: Alignment(horizontal: alignment, vertical: .center))
 		} else if img.failed {
 			ZStack {
-				RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.15))
+				RoundedRectangle(cornerRadius: 12).fill(PipeTheme.toolPendingColor)
 				Image(systemName: "photo.badge.exclamationmark")
 					.font(.title3)
-					.foregroundStyle(.secondary)
+					.foregroundStyle(PipeTheme.mutedColor)
 			}
 			.frame(width: min(maxWidth ?? 180, 180), height: 120)
 			.accessibilityLabel("Image unavailable")
 		} else {
 			ZStack {
-				RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.15))
+				RoundedRectangle(cornerRadius: 12).fill(PipeTheme.toolPendingColor)
 				ProgressView().controlSize(.small)
 			}
 			.frame(width: min(maxWidth ?? 180, 180), height: 120)
@@ -161,7 +162,7 @@ struct ChatRow: View, Equatable {
 				}
 			}
 			.font(.caption)
-			.foregroundStyle(.secondary)
+			.foregroundStyle(PipeTheme.mutedColor)
 			.contentShape(Rectangle())
 			if canExpand {
 				Button { onToggle(item, item.thinkingTruncated) } label: { label }
@@ -175,13 +176,13 @@ struct ChatRow: View, Equatable {
 						ProgressView().controlSize(.mini)
 						Text("Loading thinking…")
 							.font(.caption)
-							.foregroundStyle(.secondary)
+							.foregroundStyle(PipeTheme.mutedColor)
 					}
 					.accessibilityIdentifier("thinkingLoading")
 				} else if !item.thinkingTruncated && !item.thinking.isEmpty {
 					Text(item.thinking)
 						.font(.caption)
-						.foregroundStyle(.secondary)
+						.foregroundStyle(PipeTheme.mutedColor)
 				}
 			}
 		}
@@ -207,7 +208,7 @@ struct ChatRow: View, Equatable {
 				}
 			}
 			.font(.caption)
-			.foregroundStyle(item.toolRunning ? Color.secondary : (item.toolError ? Color.red : Color.primary))
+			.foregroundStyle(item.toolRunning ? PipeTheme.mutedColor : (item.toolError ? PipeTheme.errorColor : PipeTheme.bodyColor))
 			.contentShape(Rectangle())
 			if canExpand {
 				Button { onToggle(item, item.toolTruncated) } label: { label }
@@ -221,14 +222,14 @@ struct ChatRow: View, Equatable {
 						ProgressView().controlSize(.mini)
 						Text("Loading output…")
 							.font(.caption)
-							.foregroundStyle(.secondary)
+							.foregroundStyle(PipeTheme.mutedColor)
 					}
 					.accessibilityIdentifier("toolLoading")
 				} else if !item.toolTruncated {
 					if !item.toolResult.isEmpty || item.images.isEmpty {
 						Text(item.toolResult.isEmpty ? "(no output)" : item.toolResult)
 							.font(.caption.monospaced())
-							.foregroundStyle(item.toolError ? .red : .secondary)
+							.foregroundStyle(item.toolError ? PipeTheme.errorColor : PipeTheme.mutedColor)
 					}
 					ForEach(item.images) { img in
 						imageView(img)
@@ -237,7 +238,10 @@ struct ChatRow: View, Equatable {
 			}
 		}
 		.padding(8)
-		.background(Color.gray.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+		.background(
+			item.toolRunning ? PipeTheme.toolPendingColor : (item.toolError ? PipeTheme.toolErrorColor : PipeTheme.toolSuccessColor),
+			in: RoundedRectangle(cornerRadius: 8)
+		)
 	}
 
 }

@@ -47,10 +47,10 @@ struct ChatView: View {
 	}
 
 	private func usageColor(_ u: UsageInfo) -> Color {
-		guard let p = u.percent else { return .secondary }
-		if p >= 85 { return .red }
-		if p >= 70 { return .orange }
-		return .primary
+		guard let p = u.percent else { return PipeTheme.mutedColor }
+		if p >= 85 { return PipeTheme.errorColor }
+		if p >= 70 { return PipeTheme.warningColor }
+		return PipeTheme.bodyColor
 	}
 
 	private func usageButton(_ u: UsageInfo) -> some View {
@@ -61,7 +61,7 @@ struct ChatView: View {
 			showUsagePopover.toggle()
 		} label: {
 			ZStack {
-				Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 3)
+				Circle().stroke(PipeTheme.borderColor.opacity(0.6), lineWidth: 3)
 				if pct != nil {
 					Circle()
 						.trim(from: 0, to: frac)
@@ -265,7 +265,7 @@ struct ChatView: View {
 				.padding(.horizontal, 12)
 				.padding(.vertical, 6)
 				.background(Color(.systemBackground), in: Capsule())
-				.overlay(Capsule().stroke(Color.secondary.opacity(0.25), lineWidth: 0.5))
+				.overlay(Capsule().stroke(PipeTheme.borderColor.opacity(0.6), lineWidth: 0.5))
 				.shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
 				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 				.padding(.top, 6)
@@ -570,7 +570,7 @@ struct ChatView: View {
 				.contentShape(Rectangle())
 		}
 		.buttonStyle(.plain)
-		.foregroundStyle(destructive ? Color.red : Color.primary)
+		.foregroundStyle(destructive ? PipeTheme.errorColor : PipeTheme.bodyColor)
 	}
 
 	private func appendPrepared(_ data: Data) {
@@ -663,7 +663,7 @@ struct ChatView: View {
 					}
 				Image(systemName: "arrow.up.circle.fill")
 					.font(.system(size: 30))
-					.foregroundStyle((canSend || client.isRunning) ? Color.accentColor : Color.secondary.opacity(0.5))
+					.foregroundStyle((canSend || client.isRunning) ? PipeTheme.accentColor : PipeTheme.mutedColor.opacity(0.5))
 					// Full 44pt hit target so long-press isn't missed on a real finger.
 					.frame(width: 44, height: 44)
 					.contentShape(Rectangle())

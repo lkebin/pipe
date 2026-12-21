@@ -7,22 +7,6 @@ import UIKit
 /// tables, dividers and inline styling. SwiftUI's `Text` only renders inline
 /// attributes, so this file also walks the intent tree and renders the block
 /// structure with native SwiftUI views (no third-party dependencies).
-/// Colors taken from pi's built-in light/dark themes (`mdCode` violet).
-enum MarkdownPalette {
-	/// pi light theme: okhsl(295 60% 46%) → #7459B4
-	/// pi dark theme:  okhsl(295 50% 67%) → #A798D7
-	static let inlineCode: UIColor = UIColor { traits in
-		if traits.userInterfaceStyle == .dark {
-			return UIColor(red: 167.0 / 255.0, green: 152.0 / 255.0, blue: 215.0 / 255.0, alpha: 1)
-		}
-		return UIColor(red: 116.0 / 255.0, green: 89.0 / 255.0, blue: 180.0 / 255.0, alpha: 1)
-	}
-
-	static var inlineCodeColor: Color {
-		Color(uiColor: inlineCode)
-	}
-}
-
 enum MarkdownRenderer {
 	enum ColumnAlignment: Equatable {
 		case left, center, right
@@ -98,12 +82,19 @@ enum MarkdownRenderer {
 		} catch {
 			attr = AttributedString(source)
 		}
+		let linkRanges = attr.runs.compactMap { run in
+			run.link != nil ? run.range : nil
+		}
 		let codeRanges = attr.runs.compactMap { run in
 			run.inlinePresentationIntent?.contains(.code) == true ? run.range : nil
 		}
+		for range in linkRanges {
+			attr[range].foregroundColor = PipeTheme.linkColor
+			attr[range].underlineStyle = .single
+		}
 		for range in codeRanges {
 			attr[range].font = .system(.body, design: .monospaced)
-			attr[range].foregroundColor = MarkdownPalette.inlineCodeColor
+			attr[range].foregroundColor = PipeTheme.inlineCodeColor
 		}
 		cache.setObject(NSAttributedString(attr), forKey: key)
 		return attr
@@ -112,6 +103,9 @@ enum MarkdownRenderer {
 	/// Apply inline styles that SwiftUI `Text` doesn't infer from
 	/// `inlinePresentationIntent`: monospaced inline code and strikethrough.
 	static func styledInline(_ attr: AttributedString, codeFont: Font) -> AttributedString {
+		let linkRanges = attr.runs.compactMap { run in
+			run.link != nil ? run.range : nil
+		}
 		let codeRanges = attr.runs.compactMap { run in
 			run.inlinePresentationIntent?.contains(.code) == true ? run.range : nil
 		}
@@ -119,9 +113,13 @@ enum MarkdownRenderer {
 			run.inlinePresentationIntent?.contains(.strikethrough) == true ? run.range : nil
 		}
 		var out = attr
+		for range in linkRanges {
+			out[range].foregroundColor = PipeTheme.linkColor
+			out[range].underlineStyle = .single
+		}
 		for range in codeRanges {
 			out[range].font = codeFont
-			out[range].foregroundColor = MarkdownPalette.inlineCodeColor
+			out[range].foregroundColor = PipeTheme.inlineCodeColor
 		}
 		for range in strikeRanges { out[range].strikethroughStyle = .single }
 		return out
@@ -311,6 +309,7 @@ struct MarkdownView: View {
 			}
 		}
 		.frame(maxWidth: .infinity, alignment: .leading)
+		.foregroundStyle(PipeTheme.bodyColor)
 	}
 }
 
@@ -323,6 +322,7 @@ private struct MarkdownBlockView: View {
 			Text(MarkdownRenderer.styledInline(content, codeFont: .system(size: headingCodeSize(level), design: .monospaced)))
 				.font(headingFont(level))
 				.fontWeight(.bold)
+				.foregroundStyle(PipeTheme.headingColor)
 				.fixedSize(horizontal: false, vertical: true)
 		case .paragraph(let content):
 			Text(MarkdownRenderer.styledInline(content, codeFont: .system(.body, design: .monospaced)))
@@ -333,14 +333,19 @@ private struct MarkdownBlockView: View {
 				if let language {
 					Text(language)
 						.font(.caption2.monospaced())
-						.foregroundStyle(.secondary)
+						.foregroundStyle(PipeTheme.mutedColor)
 				}
 				ScrollView(.horizontal, showsIndicators: false) {
 					Text(code)
 						.font(.system(.footnote, design: .monospaced))
+						.foregroundStyle(PipeTheme.codeBlockColor)
 						.padding(8)
 				}
-				.background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+				.background(PipeTheme.panelColor, in: RoundedRectangle(cornerRadius: 8))
+				.overlay(
+					RoundedRectangle(cornerRadius: 8)
+						.stroke(PipeTheme.borderColor.opacity(0.6), lineWidth: 0.5)
+				)
 			}
 		case .list(let ordered, let items):
 			MarkdownListView(ordered: ordered, items: items)
@@ -353,13 +358,17 @@ private struct MarkdownBlockView: View {
 			.padding(.leading, 10)
 			.overlay(alignment: .leading) {
 				Rectangle()
-					.fill(Color.secondary.opacity(0.35))
+					.fill(PipeTheme.quoteBorderColor)
 					.frame(width: 3)
 			}
+			.foregroundStyle(PipeTheme.quoteColor)
+			.italic()
 		case .table(let columns, let rows):
 			MarkdownTableView(columns: columns, rows: rows)
 		case .divider:
-			Divider()
+			Rectangle()
+				.fill(PipeTheme.dividerColor)
+				.frame(height: 1)
 		}
 	}
 
@@ -392,7 +401,7 @@ private struct MarkdownListView: View {
 				HStack(alignment: .firstTextBaseline, spacing: 6) {
 					Text(item.marker)
 						.font(ordered ? .body.monospacedDigit() : .body)
-						.foregroundStyle(.secondary)
+						.foregroundStyle(PipeTheme.listBulletColor)
 						.frame(minWidth: 18, alignment: .trailing)
 					VStack(alignment: .leading, spacing: 5) {
 						ForEach(Array(item.blocks.enumerated()), id: \.offset) { _, inner in
@@ -425,7 +434,7 @@ private struct MarkdownTableView: View {
 			.clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 			.overlay(
 				RoundedRectangle(cornerRadius: 6, style: .continuous)
-					.stroke(Color.secondary.opacity(0.25), lineWidth: 0.5)
+					.stroke(PipeTheme.borderColor, lineWidth: 0.5)
 			)
 		}
 	}
@@ -527,12 +536,12 @@ private struct MarkdownTableCell: View {
 		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 		// Explicit Rectangle: avoid any implicit rounded-corner background
 		// treatment on interior cells (only the outer table clips to corners).
-		.background(Rectangle().fill(header ? Color.secondary.opacity(0.12) : Color.clear))
+		.background(Rectangle().fill(header ? PipeTheme.panelColor : Color.clear))
 		.overlay(alignment: .trailing) {
-			Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5)
+			Rectangle().fill(PipeTheme.borderColor).frame(width: 0.5)
 		}
 		.overlay(alignment: .bottom) {
-			Rectangle().fill(Color.secondary.opacity(0.25)).frame(height: 0.5)
+			Rectangle().fill(PipeTheme.borderColor).frame(height: 0.5)
 		}
 	}
 

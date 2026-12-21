@@ -613,26 +613,45 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(MarkdownRenderer.parseBlocks(md), blocks)
 	}
 
-	func testInlineCodeUsesPiLightAndDarkColors() {
-		func rgb(_ color: UIColor) -> (Int, Int, Int) {
+	func testPiThemeLightDarkPaletteAndMarkdownInlineStyles() {
+		func hex(_ color: UIColor, _ style: UIUserInterfaceStyle) -> Int {
 			var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-			color.getRed(&r, green: &g, blue: &b, alpha: &a)
-			return (Int(round(r * 255)), Int(round(g * 255)), Int(round(b * 255)))
+			color.resolvedColor(with: UITraitCollection(userInterfaceStyle: style)).getRed(&r, green: &g, blue: &b, alpha: &a)
+			return (Int(round(r * 255)) << 16) | (Int(round(g * 255)) << 8) | Int(round(b * 255))
 		}
-		let light = rgb(MarkdownPalette.inlineCode.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)))
-		let dark = rgb(MarkdownPalette.inlineCode.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)))
-		XCTAssertEqual(light.0, 0x74)
-		XCTAssertEqual(light.1, 0x59)
-		XCTAssertEqual(light.2, 0xB4)
-		XCTAssertEqual(dark.0, 0xA7)
-		XCTAssertEqual(dark.1, 0x98)
-		XCTAssertEqual(dark.2, 0xD7)
+		let pairs: [(UIColor, Int, Int)] = [
+			(PipeTheme.body, 0x3B3F41, 0xDEE0E1),
+			(PipeTheme.muted, 0x677176, 0x9DA5A9),
+			(PipeTheme.accent, 0x7459B4, 0xA798D7),
+			(PipeTheme.link, 0x2F7899, 0x69ADD0),
+			(PipeTheme.success, 0x337E58, 0x68B78D),
+			(PipeTheme.error, 0xC8253D, 0xEA7F81),
+			(PipeTheme.warning, 0x8F6802, 0xCD9A22),
+			(PipeTheme.border, 0x9AA2A7, 0x768186),
+			(PipeTheme.userBubble, 0xDFE7EC, 0x213B49),
+			(PipeTheme.toolPending, 0xE4E5E6, 0x34383A),
+			(PipeTheme.toolSuccess, 0xDEE9E1, 0x254131),
+			(PipeTheme.toolError, 0xEEE2E1, 0x5B282A),
+		]
+		for (color, light, dark) in pairs {
+			XCTAssertEqual(hex(color, .light), light)
+			XCTAssertEqual(hex(color, .dark), dark)
+		}
+		XCTAssertEqual(PipeTheme.heading, PipeTheme.warning)
+		XCTAssertEqual(PipeTheme.inlineCode, PipeTheme.accent)
+		XCTAssertEqual(PipeTheme.codeBlock, PipeTheme.success)
+		XCTAssertEqual(PipeTheme.quote, PipeTheme.muted)
+		XCTAssertEqual(PipeTheme.listBullet, PipeTheme.accent)
 
-		let attr = (try? AttributedString(markdown: "use `code` here", options: .init(interpretedSyntax: .full))) ?? AttributedString()
+		let attr = (try? AttributedString(markdown: "use `code` and [link](https://example.com)",
+										 options: .init(interpretedSyntax: .full))) ?? AttributedString()
 		let styled = MarkdownRenderer.styledInline(attr, codeFont: .system(.body, design: .monospaced))
 		XCTAssertTrue(styled.runs.contains {
 			$0.inlinePresentationIntent?.contains(.code) == true && $0.foregroundColor != nil
 		}, "inline code runs should get the palette foreground color")
+		XCTAssertTrue(styled.runs.contains {
+			$0.link != nil && $0.foregroundColor != nil && $0.underlineStyle != nil
+		}, "link runs should get the palette link color and underline")
 	}
 
 	func testInitialHistoryLoadingFlag() {

@@ -82,7 +82,7 @@ struct SessionsView: View {
 
 	private static func statusColor(_ status: String?) -> Color {
 		switch status {
-		case "running": return .green
+		case "running": return PipeTheme.successColor
 		case "idle": return .yellow
 		default: return .gray
 		}
