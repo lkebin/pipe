@@ -38,7 +38,7 @@ final class BridgeClient: ObservableObject {
 	@Published var state: State = .disconnected
 	@Published var sessions: [SessionInfo] = []
 	@Published var host = "127.0.0.1"
-	@Published var port = "7777"
+	@Published var port = "7473"
 	@Published var token = ""
 	@Published var currentSessionID: String?
 	@Published var bridges: [BridgeProfile] = []
@@ -263,7 +263,7 @@ final class BridgeClient: ObservableObject {
 	static func envProfile() -> BridgeProfile? {
 		guard let t = ProcessInfo.processInfo.environment["PIPE_BRIDGE_TOKEN"], !t.isEmpty else { return nil }
 		let host = ProcessInfo.processInfo.environment["PIPE_BRIDGE_HOST"].flatMap { $0.isEmpty ? nil : $0 } ?? "127.0.0.1"
-		let port = ProcessInfo.processInfo.environment["PIPE_BRIDGE_PORT"].flatMap { $0.isEmpty ? nil : $0 } ?? "7777"
+		let port = ProcessInfo.processInfo.environment["PIPE_BRIDGE_PORT"].flatMap { $0.isEmpty ? nil : $0 } ?? "7473"
 		return BridgeProfile(name: host, host: host, port: port, token: t)
 	}
 

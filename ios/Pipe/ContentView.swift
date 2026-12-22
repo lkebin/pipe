@@ -130,7 +130,7 @@ struct ContentView: View {
 		.toolbar {
 			ToolbarItem(placement: .topBarTrailing) {
 				Button {
-					bridgeSheet = .add(name: "", host: "", port: "7777")
+					bridgeSheet = .add(name: "", host: "", port: "7473")
 				} label: {
 					Image(systemName: "plus")
 				}

@@ -47,7 +47,7 @@ func loadOrCreateConfig() config {
 }
 
 func main() {
-	listen := flag.String("listen", "127.0.0.1:7777", "listen address")
+	listen := flag.String("listen", "127.0.0.1:7473", "listen address")
 	verbose := flag.Bool("v", false, "verbose logging (log every client connect/disconnect)")
 	flag.Parse()
 	verboseLog = *verbose

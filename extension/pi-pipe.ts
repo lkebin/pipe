@@ -4,7 +4,7 @@
  * Runs inside the pi process. Registers the session with the bridge, streams
  * pi events upstream, and applies remote prompts/steer/abort from iOS downstream.
  *
- * Config (env): PIPE_BRIDGE_URL (default ws://127.0.0.1:7777/ws), PIPE_BRIDGE_TOKEN.
+ * Config (env): PIPE_BRIDGE_URL (default ws://127.0.0.1:7473/ws), PIPE_BRIDGE_TOKEN.
  * Without a token the extension is inert.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -52,7 +52,7 @@ const FORWARDED_EVENTS = [
 
 export default function (pi: ExtensionAPI) {
 	const fileCfg = readBridgeConfig();
-	const url = process.env.PIPE_BRIDGE_URL ?? fileCfg.url ?? "ws://127.0.0.1:7777/ws";
+	const url = process.env.PIPE_BRIDGE_URL ?? fileCfg.url ?? "ws://127.0.0.1:7473/ws";
 	const token = process.env.PIPE_BRIDGE_TOKEN ?? fileCfg.token;
 	log("factory loaded; token:", token ? "yes" : "NO", "url:", url);
 	if (!token) return; // not configured → inert

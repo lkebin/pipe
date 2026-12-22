@@ -224,7 +224,7 @@ final class BridgeClientTests: XCTestCase {
 		defer { Keychain.saveBridges(saved) }
 		let c = BridgeClient()
 		let before = c.bridges.count
-		let p = c.addBridge(name: "", host: "192.168.1.9", port: "7777", token: "t")
+		let p = c.addBridge(name: "", host: "192.168.1.9", port: "7473", token: "t")
 		XCTAssertEqual(c.bridges.count, before + 1)
 		XCTAssertEqual(p.displayName, "192.168.1.9")
 		c.removeBridge(p)
@@ -235,7 +235,7 @@ final class BridgeClientTests: XCTestCase {
 		let saved = Keychain.loadBridges()
 		defer { Keychain.saveBridges(saved) }
 		let c = BridgeClient()
-		let p = c.addBridge(name: "old", host: "10.0.0.1", port: "7777", token: "t1")
+		let p = c.addBridge(name: "old", host: "10.0.0.1", port: "7473", token: "t1")
 		var edited = p
 		edited.name = "new"; edited.host = "10.0.0.2"; edited.port = "8888"; edited.token = "t2"
 		c.updateBridge(edited)

@@ -10,7 +10,7 @@ struct BridgeEditView: View {
 	@State private var token: String
 	private let editing: BridgeProfile?
 
-	init(name: String = "", host: String = "", port: String = "7777", token: String = "") {
+	init(name: String = "", host: String = "", port: String = "7473", token: String = "") {
 		editing = nil
 		_name = State(initialValue: name)
 		_host = State(initialValue: host)

@@ -32,7 +32,7 @@ final class PipeUITests: XCTestCase {
 
 	/// On the bridge list, tap the saved profile for the env-connected bridge.
 	private func tapSavedBridge(_ app: XCUIApplication) {
-		let row = app.cells.containing(NSPredicate(format: "label CONTAINS '127.0.0.1'")).firstMatch
+		let row = app.cells.containing(NSPredicate(format: "label CONTAINS '127.0.0.1:7473'")).firstMatch
 		XCTAssertTrue(row.waitForExistence(timeout: 8), "saved bridge row should exist")
 		row.tap()
 	}

@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 BRIDGE_DIR   := bridge
 BRIDGE_BIN   := $(BRIDGE_DIR)/pipe-bridge
-LISTEN       := 0.0.0.0:7777
+LISTEN       := 0.0.0.0:7473
 
 EXT_SRC      := extension/pi-pipe.ts
 EXT_DST      := $(HOME)/.pi/agent/extensions/pi-pipe.ts

@@ -49,7 +49,7 @@ pi TUI 进程N（pi-pipe 扩展, TS）──┘
 ## 3. pi-pipe 扩展（TypeScript）
 
 ### 配置
-- 经 pi 设置或环境变量：`PIPE_BRIDGE_URL`（默认 `ws://127.0.0.1:7777`）、`PIPE_BRIDGE_TOKEN`
+- 经 pi 设置或环境变量：`PIPE_BRIDGE_URL`（默认 `ws://127.0.0.1:7473`）、`PIPE_BRIDGE_TOKEN`
 - 未配置 token 时不启用（避免误连）
 
 ### 生命周期
@@ -77,7 +77,7 @@ pi TUI 进程N（pi-pipe 扩展, TS）──┘
   - 扩展 `event` → 写入 ringBuffer + 广播给订阅该 session 的 iOS
   - 扩展 `register` → 建/更新注册表项；扩展断开 → 标记 offline
 - 鉴权：所有连接首条消息须带正确 token
-- 监听：默认 `127.0.0.1:7777`；`--listen 0.0.0.0:7777` 供 LAN
+- 监听：默认 `127.0.0.1:7473`；`--listen 0.0.0.0:7473` 供 LAN
 - 内存态，不持久化（session 实体在 pi 进程）
 
 ### 技术
@@ -87,7 +87,7 @@ pi TUI 进程N（pi-pipe 扩展, TS）──┘
 ## 5. iOS 客户端（SwiftUI）
 
 ### 连接
-- LAN 直连 `ws://<mac-ip>:7777`；或 SSH 隧道（Citadel 本地端口转发 → bridge 127.0.0.1:7777，
+- LAN 直连 `ws://<mac-ip>:7473`；或 SSH 隧道（Citadel 本地端口转发 → bridge 127.0.0.1:7473，
   WS 连转发后的本地端口）
 - 配对：扫码（bridge 展示含 URL+token 的 QR）或手动输入 host/port/token
 
