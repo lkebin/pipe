@@ -4,13 +4,14 @@
  * Runs inside the pi process. Registers the session with the bridge, streams
  * pi events upstream, and applies remote prompts/steer/abort from iOS downstream.
  *
- * Config (env): PIPE_BRIDGE_URL (default ws://127.0.0.1:7473/ws), PIPE_BRIDGE_TOKEN.
+ * Config (env): PIPE_BRIDGE_URL (default wss://127.0.0.1:7473/ws), PIPE_BRIDGE_TOKEN.
  * Without a token the extension is inert.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readFileSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { Agent, WebSocket as UndiciWebSocket } from "undici";
 
 const LOG = join(homedir(), ".pipe-bridge", "pi-pipe.log");
 function log(...args: unknown[]) {
@@ -52,12 +53,12 @@ const FORWARDED_EVENTS = [
 
 export default function (pi: ExtensionAPI) {
 	const fileCfg = readBridgeConfig();
-	const url = process.env.PIPE_BRIDGE_URL ?? fileCfg.url ?? "ws://127.0.0.1:7473/ws";
+	const url = process.env.PIPE_BRIDGE_URL ?? fileCfg.url ?? "wss://127.0.0.1:7473/ws";
 	const token = process.env.PIPE_BRIDGE_TOKEN ?? fileCfg.token;
 	log("factory loaded; token:", token ? "yes" : "NO", "url:", url);
 	if (!token) return; // not configured → inert
 
-	let ws: WebSocket | null = null;
+	let ws: UndiciWebSocket | null = null;
 	let meta: Record<string, unknown> | null = null;
 	let running = false;
 	let reconnectDelay = 1000;
@@ -69,7 +70,7 @@ export default function (pi: ExtensionAPI) {
 	let reloadNoticePending = false;
 
 	const send = (obj: unknown) => {
-		if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+		if (ws && ws.readyState === UndiciWebSocket.OPEN) ws.send(JSON.stringify(obj));
 	};
 	const sendNotice = (text: string) => {
 		if (!meta) return;
@@ -231,19 +232,33 @@ export default function (pi: ExtensionAPI) {
 		send({ type: "register", role: "extension", token, session: meta, status: running ? "running" : "idle" });
 	};
 
+	let wsAgent: Agent | null = null;
+
 	const connect = () => {
 		if (stopped) return;
-		if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
+		if (ws && (ws.readyState === UndiciWebSocket.CONNECTING || ws.readyState === UndiciWebSocket.OPEN)) return;
 		log("connect attempt →", url);
-		let sock: WebSocket;
+		// Encryption-only TLS: same trust model as iOS / gost's InsecureSkipVerify.
+		// The per-connection Agent keeps this from touching any process-wide TLS state.
+		let dispatcher: Agent | undefined;
+		if (url.startsWith("wss://")) dispatcher = new Agent({ connect: { rejectUnauthorized: false } });
+		let sock: UndiciWebSocket;
 		try {
-			sock = new WebSocket(url);
+			sock = new UndiciWebSocket(url, dispatcher ? { dispatcher } : undefined);
 		} catch (e) {
+			if (dispatcher) dispatcher.destroy().catch(() => {});
 			log("WS create failed:", String(e));
 			scheduleReconnect();
 			return;
 		}
+		wsAgent = dispatcher ?? null;
 		ws = sock;
+		const releaseAgent = () => {
+			if (wsAgent && wsAgent === dispatcher) {
+				wsAgent.destroy().catch(() => {});
+				wsAgent = null;
+			}
+		};
 		// Handlers are bound to this exact socket: a stale socket's late events
 		// (e.g. the old WS closing after a reload reconnect) must be ignored.
 		sock.onopen = () => {
@@ -275,6 +290,7 @@ export default function (pi: ExtensionAPI) {
 		sock.onclose = () => {
 			if (ws !== sock) return;
 			ws = null;
+			releaseAgent();
 			log("WS closed; reconnect in", reconnectDelay);
 			scheduleReconnect();
 		};

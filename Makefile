@@ -58,8 +58,9 @@ run-bridge: build-bridge ## Run bridge in the foreground (Ctrl+C to stop)
 
 ## —— Extension ——
 
-install-ext: ## Symlink pi-pipe into pi's global extensions dir
+install-ext: ## Symlink pi-pipe into pi's global extensions dir (installs npm deps on first run)
 	@mkdir -p $(dir $(EXT_DST))
+	@test -d $(CURDIR)/extension/node_modules/undici || (cd $(CURDIR)/extension && npm install --silent)
 	@ln -sf $(CURDIR)/$(EXT_SRC) $(EXT_DST)
 	@echo "installed $(EXT_DST) -> $(CURDIR)/$(EXT_SRC)"
 	@echo "reload pi (/reload) or start a new pi session to activate"
@@ -134,7 +135,7 @@ logs: ## Tail the pi-pipe extension log (bridge logs to its foreground terminal)
 	@tail -f $(PIPE_LOG)
 
 dev: install-ext launch-ios ## Install extension + iOS app (run 'make run-bridge' separately)
-	@echo "now run 'make run-bridge' in another terminal; web UI at http://$(LISTEN)/"
+	@echo "now run 'make run-bridge' in another terminal"
 
 clean: ## Remove build artifacts
 	rm -rf $(IOS_DIR)/build $(BRIDGE_BIN)

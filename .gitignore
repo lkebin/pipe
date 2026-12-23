@@ -6,3 +6,5 @@ xcuserdata/
 DerivedData/
 bridge/pipe-bridge
 ios/build/
+node_modules/
+.superpowers/

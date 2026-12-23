@@ -1,0 +1,7 @@
+{
+  "name": "pi-pipe-extension",
+  "private": true,
+  "dependencies": {
+    "undici": "^8.14.0"
+  }
+}
