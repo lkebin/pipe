@@ -2,7 +2,7 @@ package main
 
 import (
 	"crypto/rand"
-	"embed"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -10,17 +10,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"os/signal"
 	"syscall"
 
 	"github.com/coder/websocket"
 )
-
-//go:embed web/index.html
-var webFS embed.FS
 
 type config struct {
 	Token string `json:"token"`
@@ -49,11 +46,22 @@ func loadOrCreateConfig() config {
 func main() {
 	listen := flag.String("listen", "127.0.0.1:7473", "listen address")
 	verbose := flag.Bool("v", false, "verbose logging (log every client connect/disconnect)")
+	tlsCertFile := flag.String("tls-cert", "", "TLS certificate file (requires -tls-key); omit for a random self-signed cert")
+	tlsKeyFile := flag.String("tls-key", "", "TLS private key file (requires -tls-cert)")
 	flag.Parse()
 	verboseLog = *verbose
 
 	cfg := loadOrCreateConfig()
 	hub := newHub(cfg.Token)
+
+	tlsCert, fromFiles, err := resolveTLSCert(*tlsCertFile, *tlsKeyFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{tlsCert},
+		MinVersion:   tls.VersionTLS12,
+	}
 
 	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
@@ -65,17 +73,6 @@ func main() {
 		}
 		c := newConn(ws, hub)
 		c.readPump()
-	})
-
-	// Web client (single-page, served from the embedded index.html).
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
-		}
-		data, _ := webFS.ReadFile("web/index.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(data)
 	})
 
 	// Advertise on the LAN via Bonjour when listening on a reachable address.
@@ -98,7 +95,15 @@ func main() {
 		os.Exit(0)
 	}()
 
-	log.Printf("pipe-bridge listening on %s (web UI at http://%s/, token in ~/.pipe-bridge/config.json)", *listen, *listen)
+	ln, err := tls.Listen("tcp", *listen, tlsCfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	certMode := "random self-signed"
+	if fromFiles {
+		certMode = "file " + *tlsCertFile
+	}
+	log.Printf("pipe-bridge listening on %s (wss, cert: %s; token in ~/.pipe-bridge/config.json)", *listen, certMode)
 	// Print reachable IPv4 addresses (LAN / VPN) so it's obvious what to enter
 	// in the app when Bonjour doesn't work (e.g. over a VPN).
 	if _, portStr, err := net.SplitHostPort(*listen); err == nil {
@@ -116,7 +121,7 @@ func main() {
 			}
 		}
 	}
-	if err := http.ListenAndServe(*listen, nil); err != nil {
+	if err := http.Serve(ln, nil); err != nil {
 		log.Fatal(err)
 	}
 }
