@@ -551,5 +551,9 @@ export default function (pi: ExtensionAPI) {
 			ws?.close();
 		} catch {}
 		ws = null;
+		if (wsAgent) {
+			wsAgent.destroy().catch(() => {});
+			wsAgent = null;
+		}
 	});
 }
