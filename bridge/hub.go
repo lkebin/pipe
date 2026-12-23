@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -10,23 +11,22 @@ import (
 	"time"
 )
 
-
 // Hub aggregates extension registrations and routes messages between
 // pi extensions (live sessions) and iOS clients.
 type Hub struct {
-	mu         sync.Mutex
-	token      string
-	extensions map[string]*Conn            // sessionID -> extension conn
-	clients    map[*Conn]struct{}          // iOS connections
-	subs       map[*Conn]map[string]bool   // client -> subscribed sessionIDs
-	meta         map[string]SessionMeta      // sessionID -> metadata
-	usage        map[string]json.RawMessage  // sessionID -> latest context usage
-	pending      map[string]pendingHistory // reqId -> requester for in-flight get_history
-	pendingOrder []string                 // FIFO order of pending reqIds (legacy fallback)
-	seq          uint64                   // monotonic counter for server-assigned reqIds
-	offlineGrace time.Duration            // how long an offline session stays listed
-	pingInterval time.Duration            // websocket liveness probe interval (0 = disabled)
-	pingTimeout  time.Duration            // how long to wait for a pong
+	mu           sync.Mutex
+	token        string
+	extensions   map[string]*Conn           // sessionID -> extension conn
+	clients      map[*Conn]struct{}         // iOS connections
+	subs         map[*Conn]map[string]bool  // client -> subscribed sessionIDs
+	meta         map[string]SessionMeta     // sessionID -> metadata
+	usage        map[string]json.RawMessage // sessionID -> latest context usage
+	pending      map[string]pendingHistory  // reqId -> requester for in-flight get_history
+	pendingOrder []string                   // FIFO order of pending reqIds (legacy fallback)
+	seq          uint64                     // monotonic counter for server-assigned reqIds
+	offlineGrace time.Duration              // how long an offline session stays listed
+	pingInterval time.Duration              // websocket liveness probe interval (0 = disabled)
+	pingTimeout  time.Duration              // how long to wait for a pong
 }
 
 func (h *Hub) pingConfig() (interval, timeout time.Duration) {
@@ -72,7 +72,7 @@ func (h *Hub) handle(c *Conn, m *Message) {
 
 	// First message must authenticate and declare role.
 	if c.role == "" {
-		if m.Token != h.token {
+		if subtle.ConstantTimeCompare([]byte(m.Token), []byte(h.token)) != 1 {
 			c.sendMsg(&Message{Type: "error", Error: "invalid token"})
 			c.close()
 			return
