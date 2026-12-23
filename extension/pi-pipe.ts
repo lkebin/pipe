@@ -8,10 +8,16 @@
  * Without a token the extension is inert.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { readFileSync, appendFileSync } from "node:fs";
+import { readFileSync, appendFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Agent, WebSocket as UndiciWebSocket } from "undici";
+import { fileURLToPath } from "node:url";
+
+// This file is symlinked into ~/.pi/agent/extensions, so a bare `import "undici"`
+// would resolve node_modules relative to the symlink instead of this repo.
+const { Agent, WebSocket: UndiciWebSocket } =
+	createRequire(realpathSync(fileURLToPath(import.meta.url)))("undici") as typeof import("undici");
 
 const LOG = join(homedir(), ".pipe-bridge", "pi-pipe.log");
 function log(...args: unknown[]) {
@@ -58,7 +64,7 @@ export default function (pi: ExtensionAPI) {
 	log("factory loaded; token:", token ? "yes" : "NO", "url:", url);
 	if (!token) return; // not configured → inert
 
-	let ws: UndiciWebSocket | null = null;
+	let ws: import("undici").WebSocket | null = null;
 	let meta: Record<string, unknown> | null = null;
 	let running = false;
 	let reconnectDelay = 1000;
