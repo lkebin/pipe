@@ -19,8 +19,8 @@
 - 不引入证书目录、不要求用户手工生成证书；需要时可用参数指定外部证书
 
 ### 非目标（本期）
-- 证书校验/防中间人：iOS 端明确选择「只加密不验证」（可接受任意自签证书）；
-  扩展端用进程内 TOFU pin（见 §4），不做跨进程证书固定
+- 证书校验/防中间人：两端客户端都「只加密不验证」（可接受任意自签证书，见 §4/§5），
+  不做证书指纹/CA pin、mTLS
 - 证书轮换/续期管理、mTLS、客户端证书
 - 公网中继、协议版本协商（Bonjour TXT `proto=1` 保持不变）
 - 旧明文客户端的兼容（属于个人工具，三端一起升级）
@@ -32,8 +32,8 @@
 - 缺省（两者都未提供）：启动时在**内存**中生成自签证书，**不写磁盘**：
   - 密钥：ECDSA P-256
   - `CN=pipe-bridge`，SAN：`localhost`、`127.0.0.1`、`::1`、当前主机名（`hostname` 与
-    `hostname.local`），以及启动时本机所有非 loopback 接口 IP（IPv4/IPv6），
-    这样通过任一当前 IP 访问 bridge 都能通过主机名校验
+    `hostname.local`），以及启动时本机所有非 loopback 接口 IP（IPv4/IPv6）。
+    （本期两端客户端都不校验证书，SAN 只作为规范完备性，方便日后启用校验或外部客户端使用）
   - 有效期 10 年（与 gost 一致），`ExtKeyUsageServerAuth`
 - 因为随机证书每次启动都变，客户端**不得**跨重启固定证书；客户端策略见 §4 / §5。
 - 日志只打印「TLS 启用（随机自签 / 指定文件）」，不打印私钥；不新增打印指纹的要求。
@@ -55,25 +55,21 @@
 
 - 默认 URL 改为 `wss://127.0.0.1:7473/ws`；`PIPE_BRIDGE_URL` 与 `~/.pipe-bridge/config.json`
   的 `url` 仍可覆盖，行为不变。
-- 因为证书每次 bridge 启动都变，扩展不能内置固定证书；又因为 pi 扩展跑在 pi 的同一 Node
-  进程里，不能动进程级 TLS 状态；而 Node 内置全局 `WebSocket` 不支持按连接传 TLS 参数
-  （nodejs/node#58792 已 closed as not planned）。因此改用 npm 依赖 `undici` 的 `WebSocket`，
-  通过 per-connection `dispatcher` 传 TLS 配置：
-  1. 连接前用 `tls.connect({host, port, rejectUnauthorized: false})` 取对端证书 DER，转成 PEM（TOFU）；
-  2. `new Agent({ connect: { ca: pem } })` + `new WebSocket(url, { dispatcher: agent })`
-     连 `wss://<host>:<port>/ws`；证书链与主机名照常校验（依赖 §2 写入 SAN 的本机 IP /
-     `localhost` / `127.0.0.1`）；
-  3. 连接关闭/失败时销毁该 Agent，重连时重新执行 1–2。
+- 证书处理：**只加密不验证**（与 iOS 端一致，等同 gost 的 `InsecureSkipVerify`）。
+  扩展跑在 pi 的同一 Node 进程里，不能动进程级 TLS 状态；Node 内置全局 `WebSocket`
+  也不支持按连接传 TLS 参数（nodejs/node#58792 closed as not planned）。因此改用
+  npm 依赖 `undici` 的 `WebSocket`，通过 per-connection `dispatcher` 传 TLS 配置：
+  - `new Agent({ connect: { rejectUnauthorized: false } })`
+  - `new WebSocket(url, { dispatcher: agent })`
+  - 连接关闭/失败时销毁该 Agent；重连时新建。
 - **不改动任何进程级 TLS 状态**：不调 `tls.setDefaultCACertificates`，不覆盖
-  `tls.checkServerIdentity`，不用 `NODE_TLS_REJECT_UNAUTHORIZED=0`。
+  `tls.checkServerIdentity`，不用 `NODE_TLS_REJECT_UNAUTHORIZED=0`。不做证书取回/pin（无 TOFU）。
 - 依赖管理：`extension/package.json` 声明 `undici`；`extension/node_modules/` 加进 `.gitignore`；
   `make install-ext` 在缺少 `node_modules/undici` 时自动 `npm install`。
   （pi 扩展经 jiti 加载，支持从扩展目录的 `node_modules` 解析依赖。）
-- bridge 重启导致证书变化时，`wss` 握手失败 → 重新执行 TOFU 再重连，沿用现有指数退避
-  （`reconnectDelay`）；TOFU 步骤失败按普通连接失败处理。
-- 局限（已知并接受）：首次取证书不验证对方身份，安全性等同 iOS 端的「只加密不验证」；
-  连接建立后这条连接只信任当前这张证书；若 bridge 启动后新增了 IP（如后连的 VPN），
-  该 IP 不在 SAN 里，扩展需连 SAN 内的地址（默认 `127.0.0.1`）或重启 bridge。
+- bridge 重启导致证书变化时无需任何处理，重连沿用现有指数退避（`reconnectDelay`）。
+- 因为不校验证书，任意 IP/主机名都能连（不受 §2 SAN 限制）。
+- 局限（已知并接受）：只加密不验证身份，防被动抓包，不防主动中间人。
 
 ## 5. iOS（`ios/Pipe/BridgeClient.swift`）
 
@@ -104,5 +100,6 @@
 - iOS：`make test-unit` 通过；`BridgeClient` URL 改为 `wss://` 后现有单测不受影响，
   如有 URL 断言则同步更新；`make test-ios` 覆盖基本连接流程。
 - 扩展：无测试框架，手工验证——启动 bridge（默认随机证书）、运行 pi 会话，
-  确认扩展日志出现 wss 连接并注册成功；重启 bridge 后扩展能自动重连。
+  确认扩展日志出现 wss 连接并注册成功；重启 bridge 后扩展能自动重连；
+  用本机 LAN IP（不在 SAN 里也没关系）连一次确认不校验也能通。
 - 端到端：iOS 模拟器/真机连 `wss://<LAN IP>:7473/ws` 正常收发会话。
