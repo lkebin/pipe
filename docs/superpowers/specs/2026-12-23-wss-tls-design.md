@@ -31,7 +31,9 @@
   提供则用 `tls.LoadX509KeyPair` 加载，加载失败启动报错退出。
 - 缺省（两者都未提供）：启动时在**内存**中生成自签证书，**不写磁盘**：
   - 密钥：ECDSA P-256
-  - `CN=pipe-bridge`，SAN：`localhost`、`127.0.0.1`、`::1` 及当前主机名
+  - `CN=pipe-bridge`，SAN：`localhost`、`127.0.0.1`、`::1`、当前主机名（`hostname` 与
+    `hostname.local`），以及启动时本机所有非 loopback 接口 IP（IPv4/IPv6），
+    这样通过任一当前 IP 访问 bridge 都能通过主机名校验
   - 有效期 10 年（与 gost 一致），`ExtKeyUsageServerAuth`
 - 因为随机证书每次启动都变，客户端**不得**跨重启固定证书；客户端策略见 §4 / §5。
 - 日志只打印「TLS 启用（随机自签 / 指定文件）」，不打印私钥；不新增打印指纹的要求。
@@ -56,14 +58,16 @@
 - 证书处理用**进程内 TOFU**（因为证书每次 bridge 启动都变，无法内置固定证书）：
   1. 连接前用 `tls.connect({host, port, rejectUnauthorized: false})` 取对端证书 DER，
      转成 PEM；
-  2. `tls.setDefaultCACertificates([...tls.getCACertificates("default"), pem])` 追加信任，
-     并设 `tls.checkServerIdentity = () => undefined`（跳过 hostname/IP 匹配，从而任意 IP 可连）；
-  3. 用全局 `WebSocket` 连 `wss://<host>:<port>/ws`。
+  2. `tls.setDefaultCACertificates([...tls.getCACertificates("default"), pem])` 追加信任
+     （不改 `tls.checkServerIdentity`，避免影响 pi 进程内其它 HTTPS 请求的主机名校验）；
+  3. 用全局 `WebSocket` 连 `wss://<host>:<port>/ws`，主机名校验依赖 §2 里写入 SAN 的
+     本机全部当前 IP / `localhost` / `127.0.0.1`。
 - bridge 重启导致证书变化时，`wss` 握手失败 → 重新执行 TOFU 再重连，沿用现有指数退避
   （`reconnectDelay`）；TOFU 步骤失败按普通连接失败处理。
 - 局限（已知并接受）：首次取证书不验证对方身份，安全性等同 iOS 端的「只加密不验证」；
-  连接建立后进程内只信任当前这张证书。不采用 `NODE_TLS_REJECT_UNAUTHORIZED=0`
-  （会影响 pi 进程内所有 HTTPS 请求）。
+  连接建立后进程内只信任当前这张证书；若 bridge 启动后新增了 IP（如后连的 VPN），
+  该 IP 不在 SAN 里，扩展需连 SAN 内的地址（默认 `127.0.0.1`）或重启 bridge。
+  不采用 `NODE_TLS_REJECT_UNAUTHORIZED=0`（会影响 pi 进程内所有 HTTPS 请求）。
 
 ## 5. iOS（`ios/Pipe/BridgeClient.swift`）
 
