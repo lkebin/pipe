@@ -53,8 +53,8 @@ build-ios: ios-project ## Build Pipe for the simulator
 
 ## —— Bridge run ——
 
-run-bridge: build-bridge ## Run bridge in the foreground (Ctrl+C to stop)
-	$(BRIDGE_BIN) -listen $(LISTEN)
+run-bridge: build-bridge ## Run bridge in the foreground (wss; pass TLS_CERT=... TLS_KEY=... for custom cert)
+	$(BRIDGE_BIN) -listen $(LISTEN) $(if $(TLS_CERT),-tls-cert $(TLS_CERT)) $(if $(TLS_KEY),-tls-key $(TLS_KEY))
 
 ## —— Extension ——
 
