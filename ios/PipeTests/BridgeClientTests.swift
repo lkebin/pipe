@@ -184,6 +184,14 @@ final class BridgeClientTests: XCTestCase {
 		}
 	}
 
+	// MARK: - wss
+
+	func testBridgeURLUsesWSS() {
+		let url = BridgeClient.bridgeURL(host: "192.168.1.9", port: "7473")
+		XCTAssertEqual(url.absoluteString, "wss://192.168.1.9:7473/ws")
+		XCTAssertEqual(url.scheme, "wss")
+	}
+
 	// MARK: - Connection failure handling
 
 	func testConnectFailureGivesUpAndShowsError() async throws {

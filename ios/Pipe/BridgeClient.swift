@@ -2,6 +2,19 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// Accepts any server certificate (encryption-only trust model; spec 2026-12-23-wss-tls).
+final class TLSAcceptAllDelegate: NSObject, URLSessionDelegate {
+	func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+	                completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+		if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+		   let trust = challenge.protectionSpace.serverTrust {
+			completionHandler(.useCredential, URLCredential(trust: trust))
+		} else {
+			completionHandler(.performDefaultHandling, nil)
+		}
+	}
+}
+
 struct SessionInfo: Identifiable, Decodable, Equatable, Hashable {
 	let id: String
 	var name: String?
@@ -56,7 +69,8 @@ final class BridgeClient: ObservableObject {
 	private var memoryWarningObserver: NSObjectProtocol?
 
 	private var task: URLSessionWebSocketTask?
-	private let session = URLSession(configuration: .default)
+	private let tlsDelegate = TLSAcceptAllDelegate()
+	private lazy var session = URLSession(configuration: .default, delegate: tlsDelegate, delegateQueue: nil)
 	private var reconnectTimer: Timer?
 	private var reconnectDelay: TimeInterval = 1
 	private var userDisconnected = false
@@ -122,13 +136,17 @@ final class BridgeClient: ObservableObject {
 		pendingDelta = ""
 	}
 
+	static func bridgeURL(host: String, port: String) -> URL {
+		URL(string: "wss://\(host):\(port)/ws")!
+	}
+
 	func connect() {
 		userDisconnected = false
 		reconnectTimer?.invalidate(); reconnectTimer = nil
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
 		task?.cancel(with: .normalClosure, reason: nil)
 		state = .connecting
-		let url = URL(string: "ws://\(host):\(port)/ws")!
+		let url = Self.bridgeURL(host: host, port: port)
 		let t = session.webSocketTask(with: url)
 		task = t
 		t.resume()
