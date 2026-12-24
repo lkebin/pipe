@@ -77,6 +77,8 @@ func main() {
 	logFormat := flag.String("log-format", "text", "log format: text|json")
 	tlsCertFile := flag.String("tls-cert", "", "TLS certificate file (requires -tls-key); omit for a random self-signed cert")
 	tlsKeyFile := flag.String("tls-key", "", "TLS private key file (requires -tls-cert)")
+	piBin := flag.String("pi", "", "path to the pi binary for new sessions (default: auto-detect)")
+	tmuxBin := flag.String("tmux", "", "path to the tmux binary for new sessions (default: auto-detect)")
 	flag.Parse()
 	if *verbose {
 		*logLevel = "debug"
@@ -87,6 +89,8 @@ func main() {
 		os.Exit(2)
 	}
 	logger = l
+	piBinOverride = *piBin
+	tmuxBinOverride = *tmuxBin
 
 	cfg := loadOrCreateConfig()
 	hub := newHub(cfg.Token)

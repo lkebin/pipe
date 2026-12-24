@@ -42,4 +42,14 @@ type Message struct {
 	ReqID     string          `json:"reqId,omitempty"`
 	Status    string          `json:"status,omitempty"`
 	Error     string          `json:"error,omitempty"`
+	Path      string          `json:"path,omitempty"`
+	Parent    string          `json:"parent,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Dirs      []DirEntry      `json:"dirs,omitempty"`
+	Tmux      string          `json:"tmux,omitempty"`
+}
+
+// DirEntry is one subdirectory name in a list_dirs response.
+type DirEntry struct {
+	Name string `json:"name"`
 }

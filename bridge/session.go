@@ -1,0 +1,186 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// Binary overrides set from the -pi / -tmux flags in main.
+var (
+	piBinOverride   string
+	tmuxBinOverride string
+)
+
+func homeRoot() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "/"
+	}
+	return home
+}
+
+func insideHome(real, homeReal string) bool {
+	return real == homeReal || strings.HasPrefix(real, homeReal+string(filepath.Separator))
+}
+
+// resolveInsideHome resolves p ("" = $HOME) to a real absolute path and ensures
+// it stays within $HOME after symlink resolution.
+func resolveInsideHome(p string) (string, error) {
+	homeReal, err := filepath.EvalSymlinks(homeRoot())
+	if err != nil {
+		return "", fmt.Errorf("resolve home: %w", err)
+	}
+	if p == "" {
+		return homeReal, nil
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(homeReal, p)
+	}
+	real, err := filepath.EvalSymlinks(filepath.Clean(p))
+	if err != nil {
+		return "", errors.New("no such directory")
+	}
+	if !insideHome(real, homeReal) {
+		return "", errors.New("path is outside home directory")
+	}
+	return real, nil
+}
+
+// listDirs lists the subdirectories of p ("" = $HOME), hiding dotfiles and
+// symlinks that resolve outside $HOME.
+func listDirs(p string) (path, parent string, dirs []DirEntry, err error) {
+	homeReal, err := resolveInsideHome("")
+	if err != nil {
+		return "", "", nil, err
+	}
+	real, err := resolveInsideHome(p)
+	if err != nil {
+		return "", "", nil, err
+	}
+	fi, err := os.Stat(real)
+	if err != nil || !fi.IsDir() {
+		return "", "", nil, errors.New("not a directory")
+	}
+	items, err := os.ReadDir(real)
+	if err != nil {
+		return "", "", nil, err
+	}
+	for _, it := range items {
+		name := it.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		full := filepath.Join(real, name)
+		// Stat follows symlinks: only real directories are listed.
+		dfi, err := os.Stat(full)
+		if err != nil || !dfi.IsDir() {
+			continue
+		}
+		r, err := filepath.EvalSymlinks(full)
+		if err != nil || !insideHome(r, homeReal) {
+			continue
+		}
+		dirs = append(dirs, DirEntry{Name: name})
+	}
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i].Name < dirs[j].Name })
+	if real != homeReal {
+		parent = filepath.Dir(real)
+	}
+	return real, parent, dirs, nil
+}
+
+// makeSessionDir creates a single new directory "name" under parent (inside $HOME).
+func makeSessionDir(parent, name string) (string, error) {
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") ||
+		strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
+		return "", errors.New("invalid directory name")
+	}
+	realParent, err := resolveInsideHome(parent)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(realParent)
+	if err != nil || !fi.IsDir() {
+		return "", errors.New("parent is not a directory")
+	}
+	target := filepath.Join(realParent, name)
+	if _, err := os.Lstat(target); err == nil {
+		return "", errors.New("already exists")
+	}
+	if err := os.Mkdir(target, 0o755); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+// findBinary resolves override (if set) or looks for name in PATH and common
+// per-user / Homebrew locations (launchd's PATH is minimal).
+func findBinary(override, name string) (string, error) {
+	if override != "" {
+		abs, err := filepath.Abs(override)
+		if err == nil {
+			if fi, err := os.Stat(abs); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				return abs, nil
+			}
+		}
+		return "", fmt.Errorf("%s not found at %s", name, override)
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	home := homeRoot()
+	for _, d := range []string{
+		filepath.Join(home, ".local/bin"),
+		filepath.Join(home, ".pi/agent/bin"),
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+	} {
+		p := filepath.Join(d, name)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found in PATH or common locations", name)
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// createSession starts a detached tmux session (pipe-<hex>) running pi in cwd.
+func createSession(cwd string) (string, error) {
+	real, err := resolveInsideHome(cwd)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(real)
+	if err != nil || !fi.IsDir() {
+		return "", errors.New("not a directory")
+	}
+	tmux, err := findBinary(tmuxBinOverride, "tmux")
+	if err != nil {
+		return "", err
+	}
+	pi, err := findBinary(piBinOverride, "pi")
+	if err != nil {
+		return "", err
+	}
+	buf := make([]byte, 4)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	name := "pipe-" + hex.EncodeToString(buf)
+	cmd := exec.Command(tmux, "new-session", "-d", "-s", name, "-c", real, shellQuote(pi))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("tmux new-session: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return name, nil
+}

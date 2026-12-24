@@ -211,6 +211,29 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 	switch m.Type {
 	case "list_sessions":
 		c.sendMsg(&Message{Type: "sessions", Sessions: h.sortedSessionsLocked()})
+	case "list_dirs":
+		path, parent, dirs, err := listDirs(m.Path)
+		if err != nil {
+			c.sendMsg(&Message{Type: "error", ReqID: m.ReqID, Error: err.Error()})
+			return
+		}
+		c.sendMsg(&Message{Type: "dirs", ReqID: m.ReqID, Path: path, Parent: parent, Dirs: dirs})
+	case "mkdir":
+		path, err := makeSessionDir(m.Parent, m.Name)
+		if err != nil {
+			c.sendMsg(&Message{Type: "error", ReqID: m.ReqID, Error: err.Error()})
+			return
+		}
+		c.sendMsg(&Message{Type: "mkdir_ok", ReqID: m.ReqID, Path: path})
+	case "create_session":
+		tmuxName, err := createSession(m.Path)
+		if err != nil {
+			logger.Warn("create_session failed", "component", "session", "cwd", m.Path, "err", err)
+			c.sendMsg(&Message{Type: "error", ReqID: m.ReqID, Error: err.Error()})
+			return
+		}
+		logger.Info("session created", "component", "session", "cwd", m.Path, "tmux", tmuxName)
+		c.sendMsg(&Message{Type: "session_created", ReqID: m.ReqID, Tmux: tmuxName})
 	case "open_session":
 		if h.subs[c] == nil {
 			h.subs[c] = make(map[string]bool)
