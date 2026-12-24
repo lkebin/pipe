@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/grandcat/zeroconf"
 )
 
 // cmdAdvertiser is an external mDNS registrar binary with its argument layout.
@@ -16,9 +14,8 @@ type cmdAdvertiser struct {
 	argv func(instance string, port int) []string
 }
 
-// commandAdvertisers lists the preferred external mDNS registrars per OS.
-// Platforms without a system registrar fall through to the pure-Go zeroconf
-// responder below.
+// commandAdvertisers lists the system mDNS registrar per OS. Platforms with no
+// known registrar return nil (discovery is then disabled).
 func commandAdvertisers(goos string) []cmdAdvertiser {
 	switch goos {
 	case "darwin", "windows":
@@ -104,66 +101,26 @@ func startCommandAdvertiser(path string, args []string, port int, via string) (s
 	}
 }
 
-// startBonjour advertises the bridge on the LAN.
-//
-// Prefers the OS-native registrar (dns-sd on macOS/Windows, avahi-publish-service
-// on Linux): they register with the system mDNS daemon, which announces on every
-// active interface (en0, VPN utun's, …) and stays reliable across sleep/wake and
-// network changes. The pure-Go zeroconf responder is the cross-platform fallback
-// when no registrar binary is available; it is re-announced periodically because
-// it was observed to silently stop announcing on non-loopback interfaces.
+// startBonjour advertises the bridge on the LAN using the OS-provided mDNS
+// registrar: dns-sd on macOS/Windows (Bonjour), avahi-publish-service on Linux
+// (avahi-utils). These register with the system daemon, which announces on
+// every active interface (en0, VPN utun's, …) and stays reliable across
+// sleep/wake and network changes. There is no in-process fallback: when no
+// registrar binary is installed, discovery is simply disabled (manual
+// host:port entry in the app still works).
 func startBonjour(instance string, port int) (stop func()) {
 	for _, adv := range commandAdvertisers(runtime.GOOS) {
 		if path, err := exec.LookPath(adv.bin); err == nil {
 			return startCommandAdvertiser(path, adv.argv(instance, port), port, adv.bin)
 		}
 	}
-
-	// Fallback: pure-Go mDNS responder, re-announced periodically.
-	var stopOnce sync.Once
-	advertise := func() (*zeroconf.Server, error) {
-		return zeroconf.Register(instance, "_pipe-bridge._tcp", "local.", port, []string{"proto=1"}, nil)
+	hint := "install Bonjour"
+	if runtime.GOOS == "linux" {
+		hint = "install avahi-utils"
+	} else if runtime.GOOS == "darwin" {
+		hint = "dns-sd should ship with macOS"
 	}
-	server, err := advertise()
-	if err != nil {
-		logger.Warn("bonjour advertise failed", "component", "bonjour", "err", err)
-		return func() {}
-	}
-	logger.Info("bonjour advertising", "component", "bonjour",
-		"service", "_pipe-bridge._tcp", "port", port, "via", "zeroconf")
-	bonjourDone := make(chan struct{})
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-bonjourDone:
-				return
-			case <-time.After(15 * time.Second):
-				mu.Lock()
-				cur := server
-				mu.Unlock()
-				cur.Shutdown()
-				if ns, e := advertise(); e == nil {
-					mu.Lock()
-					server = ns
-					mu.Unlock()
-				} else {
-					logger.Warn("bonjour re-advertise failed", "component", "bonjour", "err", e)
-				}
-			}
-		}
-	}()
-	return func() {
-		stopOnce.Do(func() {
-			close(bonjourDone)
-			mu.Lock()
-			cur := server
-			mu.Unlock()
-			cur.Shutdown()
-			wg.Wait()
-		})
-	}
+	logger.Warn("bonjour discovery disabled: no system mDNS registrar found",
+		"component", "bonjour", "os", runtime.GOOS, "hint", hint)
+	return func() {}
 }

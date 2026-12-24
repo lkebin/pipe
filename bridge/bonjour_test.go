@@ -89,3 +89,9 @@ func TestCommandAdvertisersPerOS(t *testing.T) {
 		t.Errorf("avahi argv = %v", l)
 	}
 }
+
+func TestStartBonjourNoRegistrarIsNoop(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	stop := startBonjour("pipe-bridge test", 7473)
+	stop() // must return cleanly without a registrar
+}
