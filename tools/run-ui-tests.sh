@@ -5,7 +5,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-CONFIG="$HOME/.pipe-bridge/config.json"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/pipe/bridge.json"
 TOKEN=$(python3 -c "import json;print(json.load(open('$CONFIG'))['token'])" 2>/dev/null || true)
 
 cleanup() { pkill -f "name uitest-session" 2>/dev/null || true; }
