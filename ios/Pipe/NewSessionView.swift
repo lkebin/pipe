@@ -48,13 +48,7 @@ struct NewSessionView: View {
 					if busy {
 						ProgressView().controlSize(.small)
 					} else {
-						Button("Create") {
-							guard let listing else { return }
-							create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
-						}
-						.tint(PipeTheme.accentColor)
-						.disabled(listing == nil || loading || creatingFolder || !isConnected)
-						.accessibilityIdentifier("createSessionHere")
+						createButton
 					}
 				}
 			}
@@ -184,6 +178,29 @@ struct NewSessionView: View {
 			.contentShape(Rectangle())
 		}
 		.buttonStyle(.plain)
+	}
+
+	/// Prominent, primary-color-filled Create button (Liquid Glass on iOS 26+).
+	@ViewBuilder
+	private var createButton: some View {
+		let action = {
+			guard let listing else { return }
+			create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
+		}
+		let disabled = listing == nil || loading || creatingFolder || !isConnected
+		if #available(iOS 26.0, *) {
+			Button("Create", action: action)
+				.buttonStyle(.glassProminent)
+				.tint(PipeTheme.accentColor)
+				.disabled(disabled)
+				.accessibilityIdentifier("createSessionHere")
+		} else {
+			Button("Create", action: action)
+				.buttonStyle(.borderedProminent)
+				.tint(PipeTheme.accentColor)
+				.disabled(disabled)
+				.accessibilityIdentifier("createSessionHere")
+		}
 	}
 
 	private func load(_ path: String?) {
