@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"os/exec"
 	"strconv"
 	"sync"
@@ -35,7 +34,7 @@ func startBonjour(instance string, port int) (stop func()) {
 				}
 				cmd := exec.Command(path, "-R", instance, "_pipe-bridge._tcp", "local.", strconv.Itoa(port), "proto=1")
 				if err := cmd.Start(); err != nil {
-					log.Printf("Bonjour: dns-sd failed to start: %v", err)
+					logger.Warn("bonjour dns-sd failed to start", "component", "bonjour", "err", err)
 					return
 				}
 				mu.Lock()
@@ -43,7 +42,8 @@ func startBonjour(instance string, port int) (stop func()) {
 				mu.Unlock()
 				if !announced {
 					announced = true
-					log.Printf("Bonjour: advertising _pipe-bridge._tcp on port %d (dns-sd)", port)
+					logger.Info("bonjour advertising", "component", "bonjour",
+						"service", "_pipe-bridge._tcp", "port", port, "via", "dns-sd")
 				}
 				_ = cmd.Wait() // blocks until killed or exited
 				select {
@@ -72,10 +72,11 @@ func startBonjour(instance string, port int) (stop func()) {
 	}
 	server, err := advertise()
 	if err != nil {
-		log.Printf("Bonjour advertise failed: %v", err)
+		logger.Warn("bonjour advertise failed", "component", "bonjour", "err", err)
 		return func() {}
 	}
-	log.Printf("Bonjour: advertising _pipe-bridge._tcp on port %d (zeroconf)", port)
+	logger.Info("bonjour advertising", "component", "bonjour",
+		"service", "_pipe-bridge._tcp", "port", port, "via", "zeroconf")
 	bonjourDone := make(chan struct{})
 	go func() {
 		for {
@@ -87,7 +88,7 @@ func startBonjour(instance string, port int) (stop func()) {
 				if ns, e := advertise(); e == nil {
 					server = ns
 				} else {
-					log.Printf("Bonjour re-advertise failed: %v", e)
+					logger.Warn("bonjour re-advertise failed", "component", "bonjour", "err", e)
 				}
 			}
 		}

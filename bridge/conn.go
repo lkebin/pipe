@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net"
 	"strings"
 	"sync"
@@ -13,11 +12,6 @@ import (
 
 	"github.com/coder/websocket"
 )
-
-// verboseLog logs every connection close (including normal client disconnects).
-// Off by default: only anomalies (ping timeouts, write errors, unexpected
-// read errors) are logged.
-var verboseLog = false
 
 // isExpectedClose reports whether err is a routine disconnect (client/app
 // closed the socket, process exited, phone suspended, network dropped).
@@ -39,6 +33,7 @@ type Conn struct {
 	hub       *Hub
 	role      string // "extension" | "client"
 	sessionID string // set for extension connections
+	remote    string // peer address (host:port)
 	closeOnce sync.Once
 	done      chan struct{}
 }
@@ -68,7 +63,8 @@ func (c *Conn) pingLoop(interval, timeout time.Duration) {
 			err := c.ws.Ping(ctx)
 			cancel()
 			if err != nil {
-				log.Printf("ping failed (%v), closing connection", err)
+				logger.Warn("ping failed; closing connection", "component", "conn",
+					"remote", c.remote, "role", c.role, "session", c.sessionID, "err", err)
 				// CloseNow (no close handshake): the peer is unresponsive, a
 				// graceful Close would block waiting for its reply.
 				_ = c.ws.CloseNow()
@@ -85,7 +81,8 @@ func (c *Conn) writePump() {
 		err := c.ws.Write(ctxW, websocket.MessageText, data)
 		cancel()
 		if err != nil {
-			log.Printf("writePump error (%s session=%s): %v", c.role, c.sessionID, err)
+			logger.Warn("write failed", "component", "conn",
+				"remote", c.remote, "role", c.role, "session", c.sessionID, "err", err)
 			break
 		}
 	}
@@ -100,8 +97,11 @@ func (c *Conn) readPump() {
 	for {
 		_, data, err := c.ws.Read(ctx)
 		if err != nil {
-			if verboseLog || !isExpectedClose(err) {
-				log.Printf("readPump ended (%s session=%s): %v", c.role, c.sessionID, err)
+			attrs := []any{"component", "conn", "remote", c.remote, "role", c.role, "session", c.sessionID, "err", err}
+			if isExpectedClose(err) {
+				logger.Debug("connection closed", attrs...)
+			} else {
+				logger.Warn("connection closed unexpectedly", attrs...)
 			}
 			break
 		}
@@ -122,7 +122,8 @@ func (c *Conn) sendMsg(m *Message) {
 	select {
 	case c.send <- data:
 	default:
-		log.Printf("slow conn, dropping message type=%s", m.Type)
+		logger.Warn("slow connection; dropping message", "component", "conn",
+			"remote", c.remote, "role", c.role, "session", c.sessionID, "type", m.Type)
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
-	"log"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -53,9 +53,9 @@ func loadOrCreateConfig() config {
 		if c, ok := readConfig(legacy); ok {
 			if err := writeConfig(path, c); err == nil {
 				os.Remove(legacy)
-				log.Printf("migrated config %s -> %s", legacy, path)
+				logger.Info("config migrated", "component", "config", "from", legacy, "to", path)
 			} else {
-				log.Printf("migrate config failed (%v); using legacy %s", err, legacy)
+				logger.Warn("config migrate failed; using legacy", "component", "config", "err", err, "legacy", legacy)
 			}
 			return c
 		}
@@ -64,26 +64,36 @@ func loadOrCreateConfig() config {
 	rand.Read(buf)
 	c := config{Token: hex.EncodeToString(buf)}
 	if err := writeConfig(path, c); err != nil {
-		log.Fatalf("write config %s: %v", path, err)
+		fatal("write config failed", "component", "config", "path", path, "err", err)
 	}
-	log.Printf("generated new token, stored at %s", path)
+	logger.Info("generated new token", "component", "config", "path", path)
 	return c
 }
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:7473", "listen address")
-	verbose := flag.Bool("v", false, "verbose logging (log every client connect/disconnect)")
+	verbose := flag.Bool("v", false, "alias for -log-level debug")
+	logLevel := flag.String("log-level", "info", "log level: debug|info|warn|error")
+	logFormat := flag.String("log-format", "text", "log format: text|json")
 	tlsCertFile := flag.String("tls-cert", "", "TLS certificate file (requires -tls-key); omit for a random self-signed cert")
 	tlsKeyFile := flag.String("tls-key", "", "TLS private key file (requires -tls-cert)")
 	flag.Parse()
-	verboseLog = *verbose
+	if *verbose {
+		*logLevel = "debug"
+	}
+	l, err := newLogger(*logLevel, *logFormat, os.Stderr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	logger = l
 
 	cfg := loadOrCreateConfig()
 	hub := newHub(cfg.Token)
 
 	tlsCert, fromFiles, err := resolveTLSCert(*tlsCertFile, *tlsKeyFile)
 	if err != nil {
-		log.Fatal(err)
+		fatal("resolve TLS cert failed", "component", "tls", "err", err)
 	}
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{tlsCert},
@@ -95,10 +105,12 @@ func main() {
 			InsecureSkipVerify: true, // allow any origin (local tool)
 		})
 		if err != nil {
-			log.Printf("accept: %v", err)
+			logger.Warn("ws accept failed", "component", "conn", "remote", r.RemoteAddr, "err", err)
 			return
 		}
 		c := newConn(ws, hub)
+		c.remote = r.RemoteAddr
+		logger.Debug("ws accepted", "component", "conn", "remote", c.remote)
 		c.readPump()
 	})
 
@@ -124,13 +136,13 @@ func main() {
 
 	ln, err := tls.Listen("tcp", *listen, tlsCfg)
 	if err != nil {
-		log.Fatal(err)
+		fatal("listen failed", "component", "main", "listen", *listen, "err", err)
 	}
 	certMode := "random self-signed"
 	if fromFiles {
 		certMode = "file " + *tlsCertFile
 	}
-	log.Printf("pipe-bridge listening on %s (wss, cert: %s; token in %s)", *listen, certMode, configPath())
+	logger.Info("bridge listening", "component", "main", "listen", *listen, "cert", certMode, "config", configPath())
 	// Print reachable IPv4 addresses (LAN / VPN) so it's obvious what to enter
 	// in the app when Bonjour doesn't work (e.g. over a VPN).
 	if _, portStr, err := net.SplitHostPort(*listen); err == nil {
@@ -144,11 +156,11 @@ func main() {
 				}
 			}
 			if len(ips) > 0 {
-				log.Printf("reachable at (IPv4): %s — connect with host=<one of these> port=%s", strings.Join(ips, ", "), portStr)
+				logger.Info("reachable IPv4 addresses", "component", "main", "ips", strings.Join(ips, ","), "port", portStr)
 			}
 		}
 	}
 	if err := http.Serve(ln, nil); err != nil {
-		log.Fatal(err)
+		fatal("serve failed", "component", "main", "err", err)
 	}
 }

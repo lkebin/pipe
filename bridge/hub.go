@@ -73,6 +73,8 @@ func (h *Hub) handle(c *Conn, m *Message) {
 	// First message must authenticate and declare role.
 	if c.role == "" {
 		if subtle.ConstantTimeCompare([]byte(m.Token), []byte(h.token)) != 1 {
+			logger.Warn("auth failed: invalid token", "component", "hub",
+				"remote", c.remote, "role", m.Role)
 			c.sendMsg(&Message{Type: "error", Error: "invalid token"})
 			c.close()
 			return
@@ -83,6 +85,7 @@ func (h *Hub) handle(c *Conn, m *Message) {
 		case "client":
 			c.role = "client"
 			h.clients[c] = struct{}{}
+			logger.Debug("client connected", "component", "hub", "remote", c.remote)
 			c.sendMsg(&Message{Type: "hello_ack"})
 		default:
 			c.sendMsg(&Message{Type: "error", Error: "unknown role"})
@@ -111,6 +114,8 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 			meta.Status = "idle"
 		}
 		h.meta[c.sessionID] = meta
+		logger.Debug("extension registered", "component", "hub",
+			"session", meta.ID, "remote", c.remote, "status", meta.Status)
 		h.broadcastSessions()
 		// Let clients already viewing this session know it is back (e.g. after /reload).
 		for cl := range h.clients {
