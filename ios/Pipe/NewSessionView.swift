@@ -44,6 +44,18 @@ struct NewSessionView: View {
 				ToolbarItem(placement: .cancellationAction) {
 					Button("Cancel") { dismiss() }
 				}
+				ToolbarItem(placement: .confirmationAction) {
+					if busy {
+						ProgressView().controlSize(.small)
+					} else {
+						Button("Create") {
+							guard let listing else { return }
+							create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
+						}
+						.disabled(listing == nil || loading || creatingFolder || !isConnected)
+						.accessibilityIdentifier("createSessionHere")
+					}
+				}
 			}
 			.alert("New Folder", isPresented: $showNewFolder) {
 				TextField("Folder name", text: $newFolderName)
@@ -150,23 +162,9 @@ struct NewSessionView: View {
 				.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 				.padding(.horizontal)
 				.disabled(busy || loading || creatingFolder || !isConnected)
+				.padding(.bottom, 8)
 				.accessibilityIdentifier("sessionNameField")
 
-			Button {
-				create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
-			} label: {
-				HStack(spacing: 8) {
-					if busy { ProgressView().controlSize(.small) }
-					Text("Create session here").fontWeight(.semibold)
-				}
-				.frame(maxWidth: .infinity)
-			}
-			.liquidGlassProminentButton()
-			.controlSize(.large)
-			.disabled(busy || loading || creatingFolder || !isConnected)
-			.padding(.horizontal)
-			.padding(.bottom, 8)
-			.accessibilityIdentifier("createSessionHere")
 		}
 	}
 
@@ -243,16 +241,6 @@ struct NewSessionView: View {
 }
 
 private extension View {
-	/// Prominent Liquid Glass button on iOS 26+, borderedProminent fallback earlier.
-	@ViewBuilder
-	func liquidGlassProminentButton() -> some View {
-		if #available(iOS 26.0, *) {
-			buttonStyle(.glassProminent)
-		} else {
-			buttonStyle(.borderedProminent)
-		}
-	}
-
 	/// Regular Liquid Glass button on iOS 26+, bordered fallback earlier.
 	@ViewBuilder
 	func liquidGlassButton() -> some View {
