@@ -52,6 +52,7 @@ struct NewSessionView: View {
 							guard let listing else { return }
 							create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
 						}
+						.tint(PipeTheme.accentColor)
 						.disabled(listing == nil || loading || creatingFolder || !isConnected)
 						.accessibilityIdentifier("createSessionHere")
 					}
