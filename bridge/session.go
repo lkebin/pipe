@@ -154,6 +154,22 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// sanitizeTmuxName turns a user session name into a valid tmux session name
+// (tmux forbids '.' and ':').
+func sanitizeTmuxName(name string) string {
+	name = strings.TrimSpace(name)
+	r := strings.NewReplacer(":", "-", ".", "-", "\n", "", "\r", "", "\x00", "")
+	name = strings.TrimSpace(r.Replace(name))
+	if runes := []rune(name); len(runes) > 64 {
+		name = strings.TrimSpace(string(runes[:64]))
+	}
+	return name
+}
+
+func tmuxSessionExists(tmux, name string) bool {
+	return exec.Command(tmux, "has-session", "-t", "="+name).Run() == nil
+}
+
 func validateSessionName(name string) error {
 	if len(name) > 100 {
 		return errors.New("session name too long")
@@ -190,10 +206,32 @@ func createSession(cwd, sessionName string) (string, error) {
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
-	name := "pipe-" + hex.EncodeToString(buf)
 	cmdline := shellQuote(pi)
 	if sessionName != "" {
 		cmdline += " --name " + shellQuote(sessionName)
+	}
+	// tmux session name: the custom name (sanitized, made unique) or a random pipe-<hex>.
+	base := sanitizeTmuxName(sessionName)
+	if base == "" {
+		base = "pipe-" + hex.EncodeToString(buf)
+	}
+	name := base
+	if tmuxSessionExists(tmux, name) {
+		name = ""
+		for i := 2; i < 100; i++ {
+			cand := fmt.Sprintf("%s-%d", base, i)
+			if !tmuxSessionExists(tmux, cand) {
+				name = cand
+				break
+			}
+		}
+		if name == "" {
+			// All suffixes taken: fall back to a random name.
+			if _, err := rand.Read(buf); err != nil {
+				return "", err
+			}
+			name = "pipe-" + hex.EncodeToString(buf)
+		}
 	}
 	cmd := exec.Command(tmux, "new-session", "-d", "-s", name, "-c", real, cmdline)
 	out, err := cmd.CombinedOutput()
