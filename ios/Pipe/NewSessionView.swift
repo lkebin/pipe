@@ -67,70 +67,89 @@ struct NewSessionView: View {
 
 	@ViewBuilder
 	private func browser(_ listing: DirListing) -> some View {
-		List {
-			Section {
-				if !listing.parent.isEmpty {
-					Button {
-						load(listing.parent)
-					} label: {
-						Label("..", systemImage: "arrow.up")
+		GeometryReader { geo in
+			let folderHeight = min(max(geo.size.height * 0.45, 160), 420)
+			VStack(spacing: 12) {
+				// Fixed-height folder browser: only this list scrolls.
+				List {
+					Section {
+						if !listing.parent.isEmpty {
+							Button {
+								load(listing.parent)
+							} label: {
+								Label("..", systemImage: "arrow.up")
+							}
+							.accessibilityIdentifier("dirParent")
+						}
+						ForEach(listing.dirs, id: \.self) { name in
+							Button {
+								load((listing.path as NSString).appendingPathComponent(name))
+							} label: {
+								Label(name, systemImage: "folder")
+									.frame(maxWidth: .infinity, alignment: .leading)
+									.contentShape(Rectangle())
+							}
+							.foregroundStyle(.primary)
+						}
+						if listing.dirs.isEmpty && listing.parent.isEmpty {
+							Text("No subfolders")
+								.foregroundStyle(.secondary)
+						}
+					} header: {
+						Text(listing.path)
+							.font(.caption)
+							.textCase(nil)
+							.lineLimit(1)
+							.truncationMode(.middle)
 					}
-					.accessibilityIdentifier("dirParent")
 				}
-				ForEach(listing.dirs, id: \.self) { name in
-					Button {
-						load((listing.path as NSString).appendingPathComponent(name))
-					} label: {
-						Label(name, systemImage: "folder")
-							.frame(maxWidth: .infinity, alignment: .leading)
-							.contentShape(Rectangle())
-					}
-					.foregroundStyle(.primary)
-				}
-				if listing.dirs.isEmpty && listing.parent.isEmpty {
-					Text("No subfolders")
+				.listStyle(.insetGrouped)
+				.frame(height: folderHeight)
+				.padding(.horizontal, 4)
+
+				// Session name stays put below the browser.
+				HStack(spacing: 10) {
+					Text("Name")
+						.font(.subheadline)
 						.foregroundStyle(.secondary)
+					TextField("Session name", text: $sessionName)
+						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
+						.accessibilityIdentifier("sessionNameField")
 				}
-			} header: {
-				Text(listing.path)
-					.font(.caption)
-					.textCase(nil)
-					.lineLimit(1)
-					.truncationMode(.middle)
-			}
+				.padding(.horizontal, 14)
+				.padding(.vertical, 12)
+				.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+				.padding(.horizontal)
 
-			Section("Session name") {
-				TextField("Name", text: $sessionName)
-					.textInputAutocapitalization(.never)
-					.autocorrectionDisabled()
-					.accessibilityIdentifier("sessionNameField")
-			}
-
-			if let error {
-				Section {
+				if let error {
 					Text(error)
 						.font(.callout)
 						.foregroundStyle(PipeTheme.errorColor)
+						.multilineTextAlignment(.center)
+						.padding(.horizontal)
 				}
-			}
-		}
-		.safeAreaInset(edge: .bottom) {
-			// Floating Liquid Glass action button over the scrolling list.
-			Button {
-				create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
-			} label: {
-				HStack(spacing: 8) {
-					if busy { ProgressView().controlSize(.small) }
-					Text("Create session here").fontWeight(.semibold)
+
+				Spacer(minLength: 0)
+
+				// Floating Liquid Glass action button.
+				Button {
+					create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
+				} label: {
+					HStack(spacing: 8) {
+						if busy { ProgressView().controlSize(.small) }
+						Text("Create session here").fontWeight(.semibold)
+					}
+					.frame(maxWidth: .infinity)
 				}
-				.frame(maxWidth: .infinity)
+				.liquidGlassProminentButton()
+				.controlSize(.large)
+				.disabled(busy)
+				.padding(.horizontal)
+				.padding(.bottom, 8)
+				.accessibilityIdentifier("createSessionHere")
 			}
-			.liquidGlassProminentButton()
-			.controlSize(.large)
-			.disabled(busy)
-			.padding(.horizontal)
-			.padding(.bottom, 8)
-			.accessibilityIdentifier("createSessionHere")
+			.frame(width: geo.size.width, height: geo.size.height, alignment: .top)
 		}
 	}
 
