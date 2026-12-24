@@ -72,39 +72,43 @@ struct NewSessionView: View {
 					newFolderName = ""
 					showNewFolder = true
 				} label: {
-					Label("New Folder", systemImage: "folder.badge.plus")
-						.font(.footnote)
+					Image(systemName: "folder.badge.plus")
 				}
 				.liquidGlassButton()
 				.controlSize(.small)
 				.disabled(busy)
+				.accessibilityLabel("New Folder")
 				.accessibilityIdentifier("newFolder")
 			}
 			.padding(.horizontal)
 			.padding(.top, 8)
 
-			// Folder list field: bounded by the remaining height, scrolls inside.
-			ScrollView {
-				LazyVStack(alignment: .leading, spacing: 0) {
-					if !listing.parent.isEmpty {
-						folderRow(icon: "arrow.up", name: "..") { load(listing.parent) }
-							.accessibilityIdentifier("dirParent")
-					}
-					ForEach(listing.dirs, id: \.self) { name in
-						folderRow(icon: "folder", name: name) {
-							load((listing.path as NSString).appendingPathComponent(name))
+			// Folder list field: bounded by the remaining height. The parent ("..")
+			// row is pinned at the top; only the folder rows scroll inside.
+			VStack(spacing: 0) {
+				if !listing.parent.isEmpty {
+					folderRow(icon: "arrow.up", name: "..") { load(listing.parent) }
+						.accessibilityIdentifier("dirParent")
+					Divider()
+				}
+				ScrollView {
+					LazyVStack(alignment: .leading, spacing: 0) {
+						ForEach(listing.dirs, id: \.self) { name in
+							folderRow(icon: "folder", name: name) {
+								load((listing.path as NSString).appendingPathComponent(name))
+							}
+						}
+						if listing.dirs.isEmpty && listing.parent.isEmpty {
+							Text("No subfolders")
+								.font(.callout)
+								.foregroundStyle(.secondary)
+								.padding(12)
 						}
 					}
-					if listing.dirs.isEmpty && listing.parent.isEmpty {
-						Text("No subfolders")
-							.font(.callout)
-							.foregroundStyle(.secondary)
-							.padding(12)
-					}
+					.frame(maxWidth: .infinity, alignment: .leading)
 				}
-				.frame(maxWidth: .infinity, alignment: .leading)
 			}
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 			.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 			.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 			.padding(.horizontal)
