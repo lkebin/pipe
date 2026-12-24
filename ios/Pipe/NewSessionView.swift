@@ -65,91 +65,83 @@ struct NewSessionView: View {
 
 	// MARK: - Directory browser
 
+	/// Bottom-up layout: the button and name field keep their natural height and
+	/// the folder list takes whatever space is left (scrolling inside it).
 	@ViewBuilder
 	private func browser(_ listing: DirListing) -> some View {
-		GeometryReader { geo in
-			let folderHeight = min(max(geo.size.height * 0.45, 160), 420)
-			VStack(spacing: 12) {
-				// Fixed-height folder browser: only this list scrolls.
-				List {
-					Section {
-						if !listing.parent.isEmpty {
-							Button {
-								load(listing.parent)
-							} label: {
-								Label("..", systemImage: "arrow.up")
-							}
-							.accessibilityIdentifier("dirParent")
+		VStack(spacing: 12) {
+			List {
+				Section {
+					if !listing.parent.isEmpty {
+						Button {
+							load(listing.parent)
+						} label: {
+							Label("..", systemImage: "arrow.up")
 						}
-						ForEach(listing.dirs, id: \.self) { name in
-							Button {
-								load((listing.path as NSString).appendingPathComponent(name))
-							} label: {
-								Label(name, systemImage: "folder")
-									.frame(maxWidth: .infinity, alignment: .leading)
-									.contentShape(Rectangle())
-							}
-							.foregroundStyle(.primary)
-						}
-						if listing.dirs.isEmpty && listing.parent.isEmpty {
-							Text("No subfolders")
-								.foregroundStyle(.secondary)
-						}
-					} header: {
-						Text(listing.path)
-							.font(.caption)
-							.textCase(nil)
-							.lineLimit(1)
-							.truncationMode(.middle)
+						.accessibilityIdentifier("dirParent")
 					}
-				}
-				.listStyle(.insetGrouped)
-				.frame(height: folderHeight)
-				.padding(.horizontal, 4)
-
-				// Session name stays put below the browser.
-				HStack(spacing: 10) {
-					Text("Name")
-						.font(.subheadline)
-						.foregroundStyle(.secondary)
-					TextField("Session name", text: $sessionName)
-						.textInputAutocapitalization(.never)
-						.autocorrectionDisabled()
-						.accessibilityIdentifier("sessionNameField")
-				}
-				.padding(.horizontal, 14)
-				.padding(.vertical, 12)
-				.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-				.padding(.horizontal)
-
-				if let error {
-					Text(error)
-						.font(.callout)
-						.foregroundStyle(PipeTheme.errorColor)
-						.multilineTextAlignment(.center)
-						.padding(.horizontal)
-				}
-
-				Spacer(minLength: 0)
-
-				// Floating Liquid Glass action button.
-				Button {
-					create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
-				} label: {
-					HStack(spacing: 8) {
-						if busy { ProgressView().controlSize(.small) }
-						Text("Create session here").fontWeight(.semibold)
+					ForEach(listing.dirs, id: \.self) { name in
+						Button {
+							load((listing.path as NSString).appendingPathComponent(name))
+						} label: {
+							Label(name, systemImage: "folder")
+								.frame(maxWidth: .infinity, alignment: .leading)
+								.contentShape(Rectangle())
+						}
+						.foregroundStyle(.primary)
 					}
-					.frame(maxWidth: .infinity)
+					if listing.dirs.isEmpty && listing.parent.isEmpty {
+						Text("No subfolders")
+							.foregroundStyle(.secondary)
+					}
+				} header: {
+					Text(listing.path)
+						.font(.caption)
+						.textCase(nil)
+						.lineLimit(1)
+						.truncationMode(.middle)
 				}
-				.liquidGlassProminentButton()
-				.controlSize(.large)
-				.disabled(busy)
-				.padding(.horizontal)
-				.padding(.bottom, 8)
-				.accessibilityIdentifier("createSessionHere")
 			}
-			.frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+			.listStyle(.insetGrouped)
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+
+			HStack(spacing: 10) {
+				Text("Name")
+					.font(.subheadline)
+					.foregroundStyle(.secondary)
+				TextField("Session name", text: $sessionName)
+					.textInputAutocapitalization(.never)
+					.autocorrectionDisabled()
+					.accessibilityIdentifier("sessionNameField")
+			}
+			.padding(.horizontal, 14)
+			.padding(.vertical, 12)
+			.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+			.padding(.horizontal)
+
+			if let error {
+				Text(error)
+					.font(.callout)
+					.foregroundStyle(PipeTheme.errorColor)
+					.multilineTextAlignment(.center)
+					.padding(.horizontal)
+			}
+
+			Button {
+				create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
+			} label: {
+				HStack(spacing: 8) {
+					if busy { ProgressView().controlSize(.small) }
+					Text("Create session here").fontWeight(.semibold)
+				}
+				.frame(maxWidth: .infinity)
+			}
+			.liquidGlassProminentButton()
+			.controlSize(.large)
+			.disabled(busy)
+			.padding(.horizontal)
+			.padding(.bottom, 8)
+			.accessibilityIdentifier("createSessionHere")
 		}
 	}
 
