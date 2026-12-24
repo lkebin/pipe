@@ -38,17 +38,6 @@ struct NewSessionView: View {
 				ToolbarItem(placement: .cancellationAction) {
 					Button("Cancel") { dismiss() }
 				}
-				ToolbarItem(placement: .primaryAction) {
-					Button {
-						newFolderName = ""
-						showNewFolder = true
-					} label: {
-						Image(systemName: "folder.badge.plus")
-					}
-					.disabled(listing == nil || busy)
-					.accessibilityLabel("New Folder")
-					.accessibilityIdentifier("newFolder")
-				}
 			}
 			.alert("New Folder", isPresented: $showNewFolder) {
 				TextField("Folder name", text: $newFolderName)
@@ -65,59 +54,61 @@ struct NewSessionView: View {
 
 	// MARK: - Directory browser
 
-	/// Bottom-up layout: the button and name field keep their natural height and
-	/// the folder list takes whatever space is left (scrolling inside it).
+	/// Form-style layout: path + New Folder on top, the folder list as a
+	/// self-scrolling field in the middle, and the session name field fixed
+	/// below. Only the folder list itself scrolls, inside its own container.
 	@ViewBuilder
 	private func browser(_ listing: DirListing) -> some View {
 		VStack(spacing: 12) {
-			List {
-				Section {
+			HStack(spacing: 8) {
+				Text(listing.path)
+					.font(.footnote)
+					.foregroundStyle(.secondary)
+					.lineLimit(1)
+					.truncationMode(.middle)
+					.accessibilityIdentifier("sessionPath")
+				Spacer(minLength: 8)
+				Button {
+					newFolderName = ""
+					showNewFolder = true
+				} label: {
+					Label("New Folder", systemImage: "folder.badge.plus")
+						.font(.footnote)
+				}
+				.liquidGlassButton()
+				.controlSize(.small)
+				.disabled(busy)
+				.accessibilityIdentifier("newFolder")
+			}
+			.padding(.horizontal)
+			.padding(.top, 8)
+
+			// Folder list field: bounded by the remaining height, scrolls inside.
+			ScrollView {
+				LazyVStack(alignment: .leading, spacing: 0) {
 					if !listing.parent.isEmpty {
-						Button {
-							load(listing.parent)
-						} label: {
-							Label("..", systemImage: "arrow.up")
-						}
-						.accessibilityIdentifier("dirParent")
+						folderRow(icon: "arrow.up", name: "..") { load(listing.parent) }
+							.accessibilityIdentifier("dirParent")
 					}
 					ForEach(listing.dirs, id: \.self) { name in
-						Button {
+						folderRow(icon: "folder", name: name) {
 							load((listing.path as NSString).appendingPathComponent(name))
-						} label: {
-							Label(name, systemImage: "folder")
-								.frame(maxWidth: .infinity, alignment: .leading)
-								.contentShape(Rectangle())
 						}
-						.foregroundStyle(.primary)
 					}
 					if listing.dirs.isEmpty && listing.parent.isEmpty {
 						Text("No subfolders")
+							.font(.callout)
 							.foregroundStyle(.secondary)
+							.padding(12)
 					}
-				} header: {
-					Text(listing.path)
-						.font(.caption)
-						.textCase(nil)
-						.lineLimit(1)
-						.truncationMode(.middle)
 				}
+				.frame(maxWidth: .infinity, alignment: .leading)
 			}
-			.listStyle(.insetGrouped)
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
-
-			HStack(spacing: 10) {
-				Text("Name")
-					.font(.subheadline)
-					.foregroundStyle(.secondary)
-				TextField("Session name", text: $sessionName)
-					.textInputAutocapitalization(.never)
-					.autocorrectionDisabled()
-					.accessibilityIdentifier("sessionNameField")
-			}
-			.padding(.horizontal, 14)
-			.padding(.vertical, 12)
+			.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 			.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 			.padding(.horizontal)
+			.accessibilityIdentifier("folderList")
 
 			if let error {
 				Text(error)
@@ -126,6 +117,15 @@ struct NewSessionView: View {
 					.multilineTextAlignment(.center)
 					.padding(.horizontal)
 			}
+
+			TextField("Session Name", text: $sessionName)
+				.textInputAutocapitalization(.never)
+				.autocorrectionDisabled()
+				.padding(.horizontal, 14)
+				.padding(.vertical, 12)
+				.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+				.padding(.horizontal)
+				.accessibilityIdentifier("sessionNameField")
 
 			Button {
 				create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
@@ -143,6 +143,23 @@ struct NewSessionView: View {
 			.padding(.bottom, 8)
 			.accessibilityIdentifier("createSessionHere")
 		}
+	}
+
+	private func folderRow(icon: String, name: String, action: @escaping () -> Void) -> some View {
+		Button(action: action) {
+			HStack(spacing: 10) {
+				Image(systemName: icon)
+					.foregroundStyle(PipeTheme.accentColor)
+					.frame(width: 22)
+				Text(name)
+					.foregroundStyle(.primary)
+				Spacer(minLength: 0)
+			}
+			.padding(.horizontal, 12)
+			.padding(.vertical, 11)
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
 	}
 
 	private func load(_ path: String?) {
@@ -205,6 +222,16 @@ private extension View {
 			buttonStyle(.glassProminent)
 		} else {
 			buttonStyle(.borderedProminent)
+		}
+	}
+
+	/// Regular Liquid Glass button on iOS 26+, bordered fallback earlier.
+	@ViewBuilder
+	func liquidGlassButton() -> some View {
+		if #available(iOS 26.0, *) {
+			buttonStyle(.glass)
+		} else {
+			buttonStyle(.bordered)
 		}
 	}
 }
