@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -212,8 +210,7 @@ func createSession(cwd, sessionName string) (string, error) {
 	if base := sanitizeTmuxName(sessionName); base != "" {
 		name = base
 		if tmuxSessionExists(tmux, name) {
-			name = ""
-			for i := 2; i < 100; i++ {
+			for i := 2; ; i++ {
 				if cand := fmt.Sprintf("%s-%d", base, i); !tmuxSessionExists(tmux, cand) {
 					name = cand
 					break
@@ -221,20 +218,12 @@ func createSession(cwd, sessionName string) (string, error) {
 			}
 		}
 	} else {
-		for i := 1; i < 1000; i++ {
+		for i := 1; ; i++ {
 			if cand := fmt.Sprintf("pipe-%d", i); !tmuxSessionExists(tmux, cand) {
 				name = cand
 				break
 			}
 		}
-	}
-	if name == "" {
-		// All candidates taken: fall back to a random name.
-		buf := make([]byte, 4)
-		if _, err := rand.Read(buf); err != nil {
-			return "", err
-		}
-		name = "pipe-" + hex.EncodeToString(buf)
 	}
 	cmd := exec.Command(tmux, "new-session", "-d", "-s", name, "-c", real, cmdline)
 	out, err := cmd.CombinedOutput()
