@@ -36,6 +36,17 @@ struct SessionInfo: Identifiable, Decodable, Equatable, Hashable {
 	}
 }
 
+struct DirListing: Equatable {
+	var path: String
+	var parent: String
+	var dirs: [String]
+}
+
+/// Error text from a bridge one-shot request (dirs / mkdir / create_session).
+struct BridgeRequestError: Error, Equatable {
+	let message: String
+}
+
 struct UsageInfo: Decodable, Equatable {
 	var tokens: Int?
 	var contextWindow: Int
@@ -74,6 +85,10 @@ final class BridgeClient: ObservableObject {
 	private var reconnectTimer: Timer?
 	private var reconnectDelay: TimeInterval = 1
 	private var userDisconnected = false
+	// Pending one-shot requests (dir browsing / mkdir / new session), keyed by reqId.
+	private var pendingDirs: [String: (Result<DirListing, BridgeRequestError>) -> Void] = [:]
+	private var pendingMkdirs: [String: (Result<String, BridgeRequestError>) -> Void] = [:]
+	private var pendingCreate: [String: (Result<String, BridgeRequestError>) -> Void] = [:]
 	// Give up (show an error) after this many consecutive failed attempts.
 	var connectTimeoutNanos: UInt64 = 6_000_000_000
 	var maxConnectFailures = 2
@@ -165,6 +180,7 @@ final class BridgeClient: ObservableObject {
 
 	private func handleConnectionFailure() {
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
+		failPendingRequests("Connection lost")
 		// Do NOT mark locally-sent items failed here: a steer/follow-up whose
 		// write succeeded is already queued in pi even if the socket then drops,
 		// and pi only confirms it via message_end when it is consumed (possibly
@@ -327,6 +343,41 @@ final class BridgeClient: ObservableObject {
 	}
 
 	@discardableResult
+	// MARK: - New session helpers (dir browsing, mkdir, tmux create)
+
+	func listDirs(_ path: String?, completion: @escaping (Result<DirListing, BridgeRequestError>) -> Void) {
+		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
+		let reqId = UUID().uuidString
+		pendingDirs[reqId] = completion
+		var req: [String: Any] = ["type": "list_dirs", "reqId": reqId]
+		if let path, !path.isEmpty { req["path"] = path }
+		send(req)
+	}
+
+	func makeDirectory(parent: String, name: String, completion: @escaping (Result<String, BridgeRequestError>) -> Void) {
+		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
+		let reqId = UUID().uuidString
+		pendingMkdirs[reqId] = completion
+		send(["type": "mkdir", "reqId": reqId, "parent": parent, "name": name])
+	}
+
+	func createSession(cwd: String, completion: @escaping (Result<String, BridgeRequestError>) -> Void) {
+		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
+		let reqId = UUID().uuidString
+		pendingCreate[reqId] = completion
+		send(["type": "create_session", "reqId": reqId, "path": cwd])
+	}
+
+	private func failPendingRequests(_ msg: String) {
+		let err = BridgeRequestError(message: msg)
+		let dirs = pendingDirs; pendingDirs.removeAll()
+		dirs.values.forEach { $0(.failure(err)) }
+		let mkdirs = pendingMkdirs; pendingMkdirs.removeAll()
+		mkdirs.values.forEach { $0(.failure(err)) }
+		let creates = pendingCreate; pendingCreate.removeAll()
+		creates.values.forEach { $0(.failure(err)) }
+	}
+
 	func loadOlder() -> Bool {
 		guard let id = currentSessionID, histHasMore, !histLoading, let before = histBefore else { return false }
 		histLoading = true
@@ -615,8 +666,26 @@ final class BridgeClient: ObservableObject {
 				let decoded = (try? JSONDecoder().decode([SessionInfo].self, from: d ?? Data())) ?? []
 				sessions = SessionInfo.sorted(decoded)
 			}
+		case "dirs":
+			guard let reqId = obj["reqId"] as? String, let cb = pendingDirs.removeValue(forKey: reqId) else { break }
+			let names = (obj["dirs"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+			cb(.success(DirListing(path: obj["path"] as? String ?? "",
+			                       parent: obj["parent"] as? String ?? "",
+			                       dirs: names)))
+		case "mkdir_ok":
+			guard let reqId = obj["reqId"] as? String, let cb = pendingMkdirs.removeValue(forKey: reqId) else { break }
+			cb(.success(obj["path"] as? String ?? ""))
+		case "session_created":
+			guard let reqId = obj["reqId"] as? String, let cb = pendingCreate.removeValue(forKey: reqId) else { break }
+			cb(.success(obj["tmux"] as? String ?? ""))
 		case "error":
 			let msg = obj["error"] as? String ?? "error"
+			if let reqId = obj["reqId"] as? String {
+				let err = BridgeRequestError(message: msg)
+				if let cb = pendingDirs.removeValue(forKey: reqId) { cb(.failure(err)); break }
+				if let cb = pendingMkdirs.removeValue(forKey: reqId) { cb(.failure(err)); break }
+				if let cb = pendingCreate.removeValue(forKey: reqId) { cb(.failure(err)); break }
+			}
 			// Failed history request: release the pending entry, keep the chat.
 			if let reqId = obj["reqId"] as? String, pendingHistory.removeValue(forKey: reqId) != nil {
 				histLoading = false

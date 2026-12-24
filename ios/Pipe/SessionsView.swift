@@ -5,6 +5,7 @@ import SwiftUI
 struct SessionsView: View {
 	@EnvironmentObject private var client: BridgeClient
 	let bridge: BridgeProfile
+	@State private var showNewSession = false
 
 	var body: some View {
 		Group {
@@ -32,6 +33,17 @@ struct SessionsView: View {
 		.navigationTitle("")
 		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
+			if client.state == .connected {
+				ToolbarItem(placement: .primaryAction) {
+					Button {
+						showNewSession = true
+					} label: {
+						Image(systemName: "plus")
+					}
+					.accessibilityLabel("New session")
+					.accessibilityIdentifier("newSession")
+				}
+			}
 			ToolbarItem(placement: .principal) {
 				VStack(spacing: 1) {
 					Text(bridge.displayName).font(.headline).lineLimit(1)
@@ -41,6 +53,10 @@ struct SessionsView: View {
 						.lineLimit(1)
 				}
 			}
+		}
+		.sheet(isPresented: $showNewSession) {
+			NewSessionView()
+				.environmentObject(client)
 		}
 		.onAppear {
 			// Connect when entering (or re-entering after a failure); keep the

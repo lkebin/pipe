@@ -184,6 +184,51 @@ final class BridgeClientTests: XCTestCase {
 		}
 	}
 
+	// MARK: - New session helpers
+
+	func testListDirsRequestAndResponse() {
+		let c = BridgeClient()
+		send(c, ["type": "hello_ack"])
+		var got: DirListing?
+		c.listDirs(nil) { if case .success(let l) = $0 { got = l } }
+		let req = c.sentForTesting.last { ($0["type"] as? String) == "list_dirs" }
+		XCTAssertNotNil(req)
+		let reqId = req?["reqId"] as? String ?? ""
+		send(c, ["type": "dirs", "reqId": reqId, "path": "/Users/x", "parent": "/Users",
+		          "dirs": [["name": "a"], ["name": "b"]]])
+		XCTAssertEqual(got?.path, "/Users/x")
+		XCTAssertEqual(got?.parent, "/Users")
+		XCTAssertEqual(got?.dirs, ["a", "b"])
+	}
+
+	func testListDirsErrorRoutesToCallback() {
+		let c = BridgeClient()
+		send(c, ["type": "hello_ack"])
+		var err: String?
+		c.listDirs("/etc") { if case .failure(let e) = $0 { err = e.message } }
+		let reqId = c.sentForTesting.last { ($0["type"] as? String) == "list_dirs" }?["reqId"] as? String ?? ""
+		send(c, ["type": "error", "reqId": reqId, "error": "path is outside home directory"])
+		XCTAssertEqual(err, "path is outside home directory")
+	}
+
+	func testMakeDirectoryAndCreateSession() {
+		let c = BridgeClient()
+		send(c, ["type": "hello_ack"])
+		var mkdirPath: String?
+		c.makeDirectory(parent: "/Users/x", name: "new") { if case .success(let p) = $0 { mkdirPath = p } }
+		let mReq = c.sentForTesting.last { ($0["type"] as? String) == "mkdir" }
+		XCTAssertEqual(mReq?["name"] as? String, "new")
+		send(c, ["type": "mkdir_ok", "reqId": mReq?["reqId"] as? String ?? "", "path": "/Users/x/new"])
+		XCTAssertEqual(mkdirPath, "/Users/x/new")
+
+		var tmux: String?
+		c.createSession(cwd: "/Users/x/new") { if case .success(let t) = $0 { tmux = t } }
+		let cReq = c.sentForTesting.last { ($0["type"] as? String) == "create_session" }
+		XCTAssertEqual(cReq?["path"] as? String, "/Users/x/new")
+		send(c, ["type": "session_created", "reqId": cReq?["reqId"] as? String ?? "", "tmux": "pipe-abcd1234"])
+		XCTAssertEqual(tmux, "pipe-abcd1234")
+	}
+
 	// MARK: - wss
 
 	func testBridgeURLUsesWSS() {
