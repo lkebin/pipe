@@ -21,11 +21,9 @@ func TestStartBonjourStopKillsChild(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dns-sd"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
 	for i := 0; i < 20; i++ {
 		os.Remove(pidFile)
-		stop := startBonjour("pipe-bridge test", 7473)
+		stop := startCommandAdvertiser(filepath.Join(dir, "dns-sd"), []string{"-R", "x"}, 7473, "dns-sd")
 		// Wait for the child to start (or stop immediately on odd iterations to
 		// hit the spawn/shutdown race).
 		if i%2 == 0 {
@@ -61,5 +59,33 @@ func TestStartBonjourStopKillsChild(t *testing.T) {
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
+	}
+}
+
+func TestCommandAdvertisersPerOS(t *testing.T) {
+	cases := map[string]string{
+		"darwin":  "dns-sd",
+		"windows": "dns-sd",
+		"linux":   "avahi-publish-service",
+		"plan9":   "",
+	}
+	for goos, want := range cases {
+		advs := commandAdvertisers(goos)
+		got := ""
+		if len(advs) > 0 {
+			got = advs[0].bin
+		}
+		if got != want {
+			t.Errorf("commandAdvertisers(%q)[0].bin = %q, want %q", goos, got, want)
+		}
+	}
+	// Argument layouts per registrar.
+	d := commandAdvertisers("darwin")[0].argv("pipe-bridge on host", 7473)
+	if len(d) != 6 || d[0] != "-R" || d[5] != "proto=1" {
+		t.Errorf("dns-sd argv = %v", d)
+	}
+	l := commandAdvertisers("linux")[0].argv("pipe-bridge on host", 7473)
+	if len(l) != 4 || l[1] != "_pipe-bridge._tcp" || l[2] != "7473" || l[3] != "proto=1" {
+		t.Errorf("avahi argv = %v", l)
 	}
 }

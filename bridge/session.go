@@ -139,6 +139,7 @@ func findBinary(override, name string) (string, error) {
 		filepath.Join(home, ".pi/agent/bin"),
 		"/opt/homebrew/bin",
 		"/usr/local/bin",
+		"/usr/bin",
 	} {
 		p := filepath.Join(d, name)
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
