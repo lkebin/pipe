@@ -118,7 +118,13 @@ func main() {
 		c.readPump()
 	})
 
+	ln, err := tls.Listen("tcp", *listen, tlsCfg)
+	if err != nil {
+		fatal("listen failed", "component", "main", "listen", *listen, "err", err)
+	}
+
 	// Advertise on the LAN via Bonjour when listening on a reachable address.
+	// Started only after the listener is up so early errors can't orphan dns-sd.
 	stopBonjour := func() {}
 	if host, portStr, err := net.SplitHostPort(*listen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
 		port, _ := strconv.Atoi(portStr)
@@ -128,20 +134,15 @@ func main() {
 		}
 		stopBonjour = startBonjour("pipe-bridge on "+hostname, port)
 	}
-
-	// Kill the dns-sd child cleanly on SIGINT/SIGTERM.
+	// Stop the dns-sd child cleanly on SIGINT/SIGTERM/SIGHUP.
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		<-sigCh
 		stopBonjour()
 		os.Exit(0)
 	}()
 
-	ln, err := tls.Listen("tcp", *listen, tlsCfg)
-	if err != nil {
-		fatal("listen failed", "component", "main", "listen", *listen, "err", err)
-	}
 	certMode := "random self-signed"
 	if fromFiles {
 		certMode = "file " + *tlsCertFile
@@ -165,6 +166,7 @@ func main() {
 		}
 	}
 	if err := http.Serve(ln, nil); err != nil {
+		stopBonjour()
 		fatal("serve failed", "component", "main", "err", err)
 	}
 }

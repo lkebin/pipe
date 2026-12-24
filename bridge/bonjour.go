@@ -23,21 +23,27 @@ func startBonjour(instance string, port int) (stop func()) {
 		done := make(chan struct{})
 		var mu sync.Mutex
 		var proc *exec.Cmd
+		stopped := false
 		announced := false
+		var wg sync.WaitGroup
+		wg.Add(1)
 
 		go func() {
+			defer wg.Done()
 			for {
-				select {
-				case <-done:
+				// Checking `stopped` and starting the child under the same lock
+				// guarantees stop() never misses a process that is being spawned.
+				mu.Lock()
+				if stopped {
+					mu.Unlock()
 					return
-				default:
 				}
 				cmd := exec.Command(path, "-R", instance, "_pipe-bridge._tcp", "local.", strconv.Itoa(port), "proto=1")
 				if err := cmd.Start(); err != nil {
+					mu.Unlock()
 					logger.Warn("bonjour dns-sd failed to start", "component", "bonjour", "err", err)
 					return
 				}
-				mu.Lock()
 				proc = cmd
 				mu.Unlock()
 				if !announced {
@@ -46,6 +52,9 @@ func startBonjour(instance string, port int) (stop func()) {
 						"service", "_pipe-bridge._tcp", "port", port, "via", "dns-sd")
 				}
 				_ = cmd.Wait() // blocks until killed or exited
+				mu.Lock()
+				proc = nil
+				mu.Unlock()
 				select {
 				case <-done:
 					return
@@ -56,12 +65,16 @@ func startBonjour(instance string, port int) (stop func()) {
 
 		return func() {
 			stopOnce.Do(func() {
-				close(done)
 				mu.Lock()
+				stopped = true
 				if proc != nil && proc.Process != nil {
 					_ = proc.Process.Kill()
 				}
 				mu.Unlock()
+				close(done)
+				// Wait for the supervisor goroutine to finish so no dns-sd can be
+				// started (or left behind) after stop() returns.
+				wg.Wait()
 			})
 		}
 	}
