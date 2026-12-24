@@ -10,10 +10,16 @@ struct NewSessionView: View {
 	@State private var loading = true
 	@State private var error: String?
 	@State private var busy = false
+	@State private var creatingFolder = false
 	@State private var showNewFolder = false
 	@State private var newFolderName = ""
 	@State private var sessionName = ""
 	@State private var autoName = ""
+
+	private var isConnected: Bool {
+		if case .connected = client.state { return true }
+		return false
+	}
 
 	var body: some View {
 		NavigationStack {
@@ -76,7 +82,7 @@ struct NewSessionView: View {
 				}
 				.liquidGlassButton()
 				.controlSize(.small)
-				.disabled(busy)
+				.disabled(busy || loading || creatingFolder || !isConnected)
 				.accessibilityLabel("New Folder")
 				.accessibilityIdentifier("newFolder")
 			}
@@ -111,6 +117,14 @@ struct NewSessionView: View {
 			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 			.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 			.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+			.overlay {
+				if loading || creatingFolder {
+					ProgressView()
+						.padding(10)
+						.liquidGlass(in: Capsule())
+				}
+			}
+			.allowsHitTesting(!(loading || creatingFolder || busy))
 			.padding(.horizontal)
 			.accessibilityIdentifier("folderList")
 
@@ -118,6 +132,12 @@ struct NewSessionView: View {
 				Text(error)
 					.font(.callout)
 					.foregroundStyle(PipeTheme.errorColor)
+					.multilineTextAlignment(.center)
+					.padding(.horizontal)
+			} else if !isConnected {
+				Text("Not connected. Reopen this screen once the bridge is reachable.")
+					.font(.callout)
+					.foregroundStyle(PipeTheme.mutedColor)
 					.multilineTextAlignment(.center)
 					.padding(.horizontal)
 			}
@@ -129,6 +149,7 @@ struct NewSessionView: View {
 				.padding(.vertical, 12)
 				.liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 				.padding(.horizontal)
+				.disabled(busy || loading || creatingFolder || !isConnected)
 				.accessibilityIdentifier("sessionNameField")
 
 			Button {
@@ -142,7 +163,7 @@ struct NewSessionView: View {
 			}
 			.liquidGlassProminentButton()
 			.controlSize(.large)
-			.disabled(busy)
+			.disabled(busy || loading || creatingFolder || !isConnected)
 			.padding(.horizontal)
 			.padding(.bottom, 8)
 			.accessibilityIdentifier("createSessionHere")
@@ -209,7 +230,10 @@ struct NewSessionView: View {
 		guard let listing else { return }
 		let name = newFolderName.trimmingCharacters(in: .whitespaces)
 		guard !name.isEmpty else { return }
+		creatingFolder = true
+		error = nil
 		client.makeDirectory(parent: listing.path, name: name) { result in
+			creatingFolder = false
 			switch result {
 			case .success(let path): load(path)
 			case .failure(let e): error = e.message

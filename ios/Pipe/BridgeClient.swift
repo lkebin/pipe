@@ -89,6 +89,9 @@ final class BridgeClient: ObservableObject {
 	private var pendingDirs: [String: (Result<DirListing, BridgeRequestError>) -> Void] = [:]
 	private var pendingMkdirs: [String: (Result<String, BridgeRequestError>) -> Void] = [:]
 	private var pendingCreate: [String: (Result<String, BridgeRequestError>) -> Void] = [:]
+	private var pendingTimers: [String: Timer] = [:]
+	/// Timeout for one-shot requests so slow/stalled bridges never leave the UI spinning.
+	var requestTimeout: TimeInterval = 10
 	// Give up (show an error) after this many consecutive failed attempts.
 	var connectTimeoutNanos: UInt64 = 6_000_000_000
 	var maxConnectFailures = 2
@@ -156,6 +159,7 @@ final class BridgeClient: ObservableObject {
 	}
 
 	func connect() {
+		if state == .connected { failPendingRequests("Connection reset") }
 		userDisconnected = false
 		reconnectTimer?.invalidate(); reconnectTimer = nil
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
@@ -349,6 +353,10 @@ final class BridgeClient: ObservableObject {
 		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
 		let reqId = UUID().uuidString
 		pendingDirs[reqId] = completion
+		startTimeout(reqId) { [weak self] in
+			guard let cb = self?.pendingDirs.removeValue(forKey: reqId) else { return }
+			cb(.failure(BridgeRequestError(message: "Request timed out")))
+		}
 		var req: [String: Any] = ["type": "list_dirs", "reqId": reqId]
 		if let path, !path.isEmpty { req["path"] = path }
 		send(req)
@@ -358,6 +366,10 @@ final class BridgeClient: ObservableObject {
 		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
 		let reqId = UUID().uuidString
 		pendingMkdirs[reqId] = completion
+		startTimeout(reqId) { [weak self] in
+			guard let cb = self?.pendingMkdirs.removeValue(forKey: reqId) else { return }
+			cb(.failure(BridgeRequestError(message: "Request timed out")))
+		}
 		send(["type": "mkdir", "reqId": reqId, "parent": parent, "name": name])
 	}
 
@@ -366,9 +378,24 @@ final class BridgeClient: ObservableObject {
 		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
 		let reqId = UUID().uuidString
 		pendingCreate[reqId] = completion
+		startTimeout(reqId) { [weak self] in
+			guard let cb = self?.pendingCreate.removeValue(forKey: reqId) else { return }
+			cb(.failure(BridgeRequestError(message: "Request timed out")))
+		}
 		var req: [String: Any] = ["type": "create_session", "reqId": reqId, "path": cwd]
 		if !name.isEmpty { req["name"] = name }
 		send(req)
+	}
+
+	private func startTimeout(_ reqId: String, onTimeout: @escaping () -> Void) {
+		let t = Timer.scheduledTimer(withTimeInterval: requestTimeout, repeats: false) { _ in
+			Task { @MainActor in onTimeout() }
+		}
+		pendingTimers[reqId] = t
+	}
+
+	private func finishRequest(_ reqId: String) {
+		pendingTimers.removeValue(forKey: reqId)?.invalidate()
 	}
 
 	private func failPendingRequests(_ msg: String) {
@@ -379,6 +406,8 @@ final class BridgeClient: ObservableObject {
 		mkdirs.values.forEach { $0(.failure(err)) }
 		let creates = pendingCreate; pendingCreate.removeAll()
 		creates.values.forEach { $0(.failure(err)) }
+		pendingTimers.values.forEach { $0.invalidate() }
+		pendingTimers.removeAll()
 	}
 
 	func loadOlder() -> Bool {
@@ -670,20 +699,27 @@ final class BridgeClient: ObservableObject {
 				sessions = SessionInfo.sorted(decoded)
 			}
 		case "dirs":
-			guard let reqId = obj["reqId"] as? String, let cb = pendingDirs.removeValue(forKey: reqId) else { break }
+			guard let reqId = obj["reqId"] as? String else { break }
+			finishRequest(reqId)
+			guard let cb = pendingDirs.removeValue(forKey: reqId) else { break }
 			let names = (obj["dirs"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
 			cb(.success(DirListing(path: obj["path"] as? String ?? "",
 			                       parent: obj["parent"] as? String ?? "",
 			                       dirs: names)))
 		case "mkdir_ok":
-			guard let reqId = obj["reqId"] as? String, let cb = pendingMkdirs.removeValue(forKey: reqId) else { break }
+			guard let reqId = obj["reqId"] as? String else { break }
+			finishRequest(reqId)
+			guard let cb = pendingMkdirs.removeValue(forKey: reqId) else { break }
 			cb(.success(obj["path"] as? String ?? ""))
 		case "session_created":
-			guard let reqId = obj["reqId"] as? String, let cb = pendingCreate.removeValue(forKey: reqId) else { break }
+			guard let reqId = obj["reqId"] as? String else { break }
+			finishRequest(reqId)
+			guard let cb = pendingCreate.removeValue(forKey: reqId) else { break }
 			cb(.success(obj["tmux"] as? String ?? ""))
 		case "error":
 			let msg = obj["error"] as? String ?? "error"
 			if let reqId = obj["reqId"] as? String {
+				finishRequest(reqId)
 				let err = BridgeRequestError(message: msg)
 				if let cb = pendingDirs.removeValue(forKey: reqId) { cb(.failure(err)); break }
 				if let cb = pendingMkdirs.removeValue(forKey: reqId) { cb(.failure(err)); break }

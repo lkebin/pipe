@@ -230,6 +230,43 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(tmux, "pipe-abcd1234")
 	}
 
+	func testPendingRequestTimesOut() async throws {
+		let c = BridgeClient()
+		c.requestTimeout = 0.2
+		send(c, ["type": "hello_ack"])
+		var err: String?
+		let exp = expectation(description: "timeout")
+		c.listDirs("/Users/x") { if case .failure(let e) = $0 { err = e.message; exp.fulfill() } }
+		await fulfillment(of: [exp], timeout: 3)
+		XCTAssertEqual(err, "Request timed out")
+	}
+
+	func testPendingRequestsFailOnDisconnect() async throws {
+		let c = BridgeClient()
+		send(c, ["type": "hello_ack"])
+		var err: String?
+		let exp = expectation(description: "disconnect")
+		c.createSession(cwd: "/Users/x") { if case .failure(let e) = $0 { err = e.message; exp.fulfill() } }
+		c.host = "127.0.0.1"; c.port = "1"; c.token = "x"
+		c.connectTimeoutNanos = 100_000_000
+		c.maxConnectFailures = 1
+		c.connect()
+		await fulfillment(of: [exp], timeout: 3)
+		XCTAssertNotNil(err)
+	}
+
+	func testTimeoutIsClearedWhenResponseArrives() async throws {
+		let c = BridgeClient()
+		c.requestTimeout = 0.2
+		send(c, ["type": "hello_ack"])
+		var got: DirListing?
+		c.listDirs(nil) { if case .success(let l) = $0 { got = l } }
+		let reqId = c.sentForTesting.last { ($0["type"] as? String) == "list_dirs" }?["reqId"] as? String ?? ""
+		send(c, ["type": "dirs", "reqId": reqId, "path": "/Users/x", "parent": "", "dirs": []])
+		try await Task.sleep(nanoseconds: 400_000_000)
+		XCTAssertEqual(got?.path, "/Users/x")
+	}
+
 	// MARK: - wss
 
 	func testBridgeURLUsesWSS() {
