@@ -206,14 +206,14 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 		t.Error("missing tmux should error")
 	}
 	tmuxBinOverride = fakeTmux
-	// empty name → random pipe-<8 hex>
+	// empty name → pipe-<sequence>
 	_ = os.Remove(argsFile)
 	name2, err := createSession(work, "")
 	if err != nil {
 		t.Fatalf("createSession(empty name): %v", err)
 	}
-	if !strings.HasPrefix(name2, "pipe-") || len(name2) != len("pipe-")+8 {
-		t.Errorf("tmux session name = %q, want pipe-<8 hex>", name2)
+	if name2 != "pipe-1" {
+		t.Errorf("tmux session name = %q, want pipe-1", name2)
 	}
 	if _, err := createSession(work, "bad\nname"); err == nil {
 		t.Error("newline in session name should error")
@@ -260,6 +260,37 @@ func TestCreateSessionSanitizesAndDedupesTmuxName(t *testing.T) {
 	}
 	if name != "my-proj-2" {
 		t.Errorf("tmux name = %q, want my-proj-2", name)
+	}
+}
+
+func TestCreateSessionEmptyNameUsesSequence(t *testing.T) {
+	home := setupHome(t, "work")
+	dir := t.TempDir()
+	// Fake tmux: pipe-1 and pipe-2 already exist.
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = has-session ]; then\n" +
+		"  case \"$3\" in =pipe-1|\"=pipe-2\") exit 0 ;; esac\n" +
+		"  exit 1\n" +
+		"fi\n" +
+		"exit 0\n"
+	fakeTmux := filepath.Join(dir, "tmux")
+	if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakePi := filepath.Join(dir, "pi")
+	if err := os.WriteFile(fakePi, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tmuxBinOverride = fakeTmux
+	piBinOverride = fakePi
+	t.Cleanup(func() { tmuxBinOverride = ""; piBinOverride = "" })
+
+	name, err := createSession(filepath.Join(home, "work"), "")
+	if err != nil {
+		t.Fatalf("createSession: %v", err)
+	}
+	if name != "pipe-3" {
+		t.Errorf("tmux name = %q, want pipe-3 (next unused sequence)", name)
 	}
 }
 

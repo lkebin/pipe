@@ -180,7 +180,7 @@ func validateSessionName(name string) error {
 	return nil
 }
 
-// createSession starts a detached tmux session (pipe-<hex>) running pi in cwd.
+// createSession starts a detached tmux session running pi in cwd.
 // sessionName is passed to pi via --name when non-empty.
 func createSession(cwd, sessionName string) (string, error) {
 	if err := validateSessionName(sessionName); err != nil {
@@ -202,36 +202,39 @@ func createSession(cwd, sessionName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	buf := make([]byte, 4)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
 	cmdline := shellQuote(pi)
 	if sessionName != "" {
 		cmdline += " --name " + shellQuote(sessionName)
 	}
-	// tmux session name: the custom name (sanitized, made unique) or a random pipe-<hex>.
-	base := sanitizeTmuxName(sessionName)
-	if base == "" {
-		base = "pipe-" + hex.EncodeToString(buf)
-	}
-	name := base
-	if tmuxSessionExists(tmux, name) {
-		name = ""
-		for i := 2; i < 100; i++ {
-			cand := fmt.Sprintf("%s-%d", base, i)
-			if !tmuxSessionExists(tmux, cand) {
+	// tmux session name: the custom name (sanitized, made unique), or pipe-<N>
+	// with the smallest unused sequence number when the name is empty.
+	name := ""
+	if base := sanitizeTmuxName(sessionName); base != "" {
+		name = base
+		if tmuxSessionExists(tmux, name) {
+			name = ""
+			for i := 2; i < 100; i++ {
+				if cand := fmt.Sprintf("%s-%d", base, i); !tmuxSessionExists(tmux, cand) {
+					name = cand
+					break
+				}
+			}
+		}
+	} else {
+		for i := 1; i < 1000; i++ {
+			if cand := fmt.Sprintf("pipe-%d", i); !tmuxSessionExists(tmux, cand) {
 				name = cand
 				break
 			}
 		}
-		if name == "" {
-			// All suffixes taken: fall back to a random name.
-			if _, err := rand.Read(buf); err != nil {
-				return "", err
-			}
-			name = "pipe-" + hex.EncodeToString(buf)
+	}
+	if name == "" {
+		// All candidates taken: fall back to a random name.
+		buf := make([]byte, 4)
+		if _, err := rand.Read(buf); err != nil {
+			return "", err
 		}
+		name = "pipe-" + hex.EncodeToString(buf)
 	}
 	cmd := exec.Command(tmux, "new-session", "-d", "-s", name, "-c", real, cmdline)
 	out, err := cmd.CombinedOutput()
