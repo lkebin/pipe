@@ -19,65 +19,7 @@ struct NewSessionView: View {
 		NavigationStack {
 			Group {
 				if let listing {
-					List {
-						if !listing.parent.isEmpty {
-							Button {
-								load(listing.parent)
-							} label: {
-								Label("..", systemImage: "arrow.up")
-							}
-							.accessibilityIdentifier("dirParent")
-						}
-						ForEach(listing.dirs, id: \.self) { name in
-							Button {
-								load((listing.path as NSString).appendingPathComponent(name))
-							} label: {
-								Label(name, systemImage: "folder")
-									.frame(maxWidth: .infinity, alignment: .leading)
-									.contentShape(Rectangle())
-							}
-							.foregroundStyle(.primary)
-						}
-						if listing.dirs.isEmpty && listing.parent.isEmpty {
-							Text("No subfolders")
-								.font(.callout)
-								.foregroundStyle(.secondary)
-						}
-					}
-					.safeAreaInset(edge: .bottom) {
-						VStack(spacing: 8) {
-							if let error {
-								Text(error)
-									.font(.caption)
-									.foregroundStyle(.red)
-									.multilineTextAlignment(.center)
-							}
-							TextField("Session name", text: $sessionName)
-								.textInputAutocapitalization(.never)
-								.autocorrectionDisabled()
-								.textFieldStyle(.roundedBorder)
-								.accessibilityIdentifier("sessionNameField")
-							Text(listing.path)
-								.font(.caption2)
-								.foregroundStyle(.secondary)
-								.lineLimit(1)
-								.truncationMode(.middle)
-							Button {
-								create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
-							} label: {
-								HStack {
-									if busy { ProgressView().controlSize(.small) }
-									Text("Create session here")
-								}
-								.frame(maxWidth: .infinity)
-							}
-							.buttonStyle(.borderedProminent)
-							.disabled(busy)
-							.accessibilityIdentifier("createSessionHere")
-						}
-						.padding()
-						.background(.bar)
-					}
+					browser(listing)
 				} else if loading {
 					ProgressView("Loading folders…")
 				} else {
@@ -104,6 +46,7 @@ struct NewSessionView: View {
 						Image(systemName: "folder.badge.plus")
 					}
 					.disabled(listing == nil || busy)
+					.accessibilityLabel("New Folder")
 					.accessibilityIdentifier("newFolder")
 				}
 			}
@@ -118,6 +61,77 @@ struct NewSessionView: View {
 			}
 		}
 		.onAppear { if listing == nil { load(nil) } }
+	}
+
+	// MARK: - Directory browser
+
+	@ViewBuilder
+	private func browser(_ listing: DirListing) -> some View {
+		List {
+			Section {
+				if !listing.parent.isEmpty {
+					Button {
+						load(listing.parent)
+					} label: {
+						Label("..", systemImage: "arrow.up")
+					}
+					.accessibilityIdentifier("dirParent")
+				}
+				ForEach(listing.dirs, id: \.self) { name in
+					Button {
+						load((listing.path as NSString).appendingPathComponent(name))
+					} label: {
+						Label(name, systemImage: "folder")
+							.frame(maxWidth: .infinity, alignment: .leading)
+							.contentShape(Rectangle())
+					}
+					.foregroundStyle(.primary)
+				}
+				if listing.dirs.isEmpty && listing.parent.isEmpty {
+					Text("No subfolders")
+						.foregroundStyle(.secondary)
+				}
+			} header: {
+				Text(listing.path)
+					.font(.caption)
+					.textCase(nil)
+					.lineLimit(1)
+					.truncationMode(.middle)
+			}
+
+			Section("Session name") {
+				TextField("Name", text: $sessionName)
+					.textInputAutocapitalization(.never)
+					.autocorrectionDisabled()
+					.accessibilityIdentifier("sessionNameField")
+			}
+
+			if let error {
+				Section {
+					Text(error)
+						.font(.callout)
+						.foregroundStyle(PipeTheme.errorColor)
+				}
+			}
+		}
+		.safeAreaInset(edge: .bottom) {
+			// Floating Liquid Glass action button over the scrolling list.
+			Button {
+				create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
+			} label: {
+				HStack(spacing: 8) {
+					if busy { ProgressView().controlSize(.small) }
+					Text("Create session here").fontWeight(.semibold)
+				}
+				.frame(maxWidth: .infinity)
+			}
+			.liquidGlassProminentButton()
+			.controlSize(.large)
+			.disabled(busy)
+			.padding(.horizontal)
+			.padding(.bottom, 8)
+			.accessibilityIdentifier("createSessionHere")
+		}
 	}
 
 	private func load(_ path: String?) {
@@ -168,6 +182,18 @@ struct NewSessionView: View {
 			case .success(let path): load(path)
 			case .failure(let e): error = e.message
 			}
+		}
+	}
+}
+
+private extension View {
+	/// Prominent Liquid Glass button on iOS 26+, borderedProminent fallback earlier.
+	@ViewBuilder
+	func liquidGlassProminentButton() -> some View {
+		if #available(iOS 26.0, *) {
+			buttonStyle(.glassProminent)
+		} else {
+			buttonStyle(.borderedProminent)
 		}
 	}
 }
