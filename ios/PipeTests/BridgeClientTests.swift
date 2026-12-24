@@ -222,9 +222,10 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(mkdirPath, "/Users/x/new")
 
 		var tmux: String?
-		c.createSession(cwd: "/Users/x/new") { if case .success(let t) = $0 { tmux = t } }
+		c.createSession(cwd: "/Users/x/new", name: "new") { if case .success(let t) = $0 { tmux = t } }
 		let cReq = c.sentForTesting.last { ($0["type"] as? String) == "create_session" }
 		XCTAssertEqual(cReq?["path"] as? String, "/Users/x/new")
+		XCTAssertEqual(cReq?["name"] as? String, "new")
 		send(c, ["type": "session_created", "reqId": cReq?["reqId"] as? String ?? "", "tmux": "pipe-abcd1234"])
 		XCTAssertEqual(tmux, "pipe-abcd1234")
 	}

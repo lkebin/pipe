@@ -154,8 +154,22 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+func validateSessionName(name string) error {
+	if len(name) > 100 {
+		return errors.New("session name too long")
+	}
+	if strings.ContainsAny(name, "\n\r\x00") {
+		return errors.New("invalid session name")
+	}
+	return nil
+}
+
 // createSession starts a detached tmux session (pipe-<hex>) running pi in cwd.
-func createSession(cwd string) (string, error) {
+// sessionName is passed to pi via --name when non-empty.
+func createSession(cwd, sessionName string) (string, error) {
+	if err := validateSessionName(sessionName); err != nil {
+		return "", err
+	}
 	real, err := resolveInsideHome(cwd)
 	if err != nil {
 		return "", err
@@ -177,7 +191,11 @@ func createSession(cwd string) (string, error) {
 		return "", err
 	}
 	name := "pipe-" + hex.EncodeToString(buf)
-	cmd := exec.Command(tmux, "new-session", "-d", "-s", name, "-c", real, shellQuote(pi))
+	cmdline := shellQuote(pi)
+	if sessionName != "" {
+		cmdline += " --name " + shellQuote(sessionName)
+	}
+	cmd := exec.Command(tmux, "new-session", "-d", "-s", name, "-c", real, cmdline)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("tmux new-session: %v: %s", err, strings.TrimSpace(string(out)))

@@ -361,11 +361,14 @@ final class BridgeClient: ObservableObject {
 		send(["type": "mkdir", "reqId": reqId, "parent": parent, "name": name])
 	}
 
-	func createSession(cwd: String, completion: @escaping (Result<String, BridgeRequestError>) -> Void) {
+	func createSession(cwd: String, name: String = "",
+	                   completion: @escaping (Result<String, BridgeRequestError>) -> Void) {
 		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
 		let reqId = UUID().uuidString
 		pendingCreate[reqId] = completion
-		send(["type": "create_session", "reqId": reqId, "path": cwd])
+		var req: [String: Any] = ["type": "create_session", "reqId": reqId, "path": cwd]
+		if !name.isEmpty { req["name"] = name }
+		send(req)
 	}
 
 	private func failPendingRequests(_ msg: String) {

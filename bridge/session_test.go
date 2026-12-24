@@ -155,7 +155,7 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 	t.Cleanup(func() { tmuxBinOverride = ""; piBinOverride = "" })
 
 	work := filepath.Join(home, "work")
-	name, err := createSession(work)
+	name, err := createSession(work, "my proj")
 	if err != nil {
 		t.Fatalf("createSession: %v", err)
 	}
@@ -177,30 +177,40 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 	if !strings.Contains(args[6], fakePi) {
 		t.Errorf("command arg %q should point at pi binary %q", args[6], fakePi)
 	}
+	if !strings.Contains(args[6], "--name 'my proj'") {
+		t.Errorf("command arg %q should pass --name 'my proj'", args[6])
+	}
 	_ = joined
 
 	// validation errors
-	if _, err := createSession(filepath.Join(home, "missing")); err == nil {
+	if _, err := createSession(filepath.Join(home, "missing"), ""); err == nil {
 		t.Error("missing cwd should error")
 	}
-	if _, err := createSession("/etc"); err == nil {
+	if _, err := createSession("/etc", ""); err == nil {
 		t.Error("cwd outside home should error")
 	}
-	if _, err := createSession(".."); err == nil {
+	if _, err := createSession("..", ""); err == nil {
 		t.Error("escaping cwd should error")
 	}
 	file := filepath.Join(home, "afile")
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createSession(file); err == nil {
+	if _, err := createSession(file, ""); err == nil {
 		t.Error("file cwd should error")
 	}
 
 	// missing tmux binary
 	tmuxBinOverride = filepath.Join(dir, "nope")
-	if _, err := createSession(work); err == nil {
+	if _, err := createSession(work, ""); err == nil {
 		t.Error("missing tmux should error")
+	}
+	tmuxBinOverride = fakeTmux
+	if _, err := createSession(work, "bad\nname"); err == nil {
+		t.Error("newline in session name should error")
+	}
+	if _, err := createSession(work, strings.Repeat("x", 101)); err == nil {
+		t.Error("overlong session name should error")
 	}
 }
 
@@ -244,13 +254,13 @@ func TestSessionCommandsOverWS(t *testing.T) {
 		t.Errorf("error = %v", m)
 	}
 
-	cl.send(map[string]any{"type": "create_session", "reqId": "r4", "path": filepath.Join(home, "proj1")})
+	cl.send(map[string]any{"type": "create_session", "reqId": "r4", "path": filepath.Join(home, "proj1"), "name": "proj1"})
 	m = cl.expect("session_created")
 	if m["reqId"] != "r4" || !strings.HasPrefix(m["tmux"].(string), "pipe-") {
 		t.Errorf("session_created = %v", m)
 	}
 
-	cl.send(map[string]any{"type": "create_session", "reqId": "r5", "path": "/etc"})
+	cl.send(map[string]any{"type": "create_session", "reqId": "r5", "path": "/etc", "name": "x"})
 	m = cl.expect("error")
 	if m["reqId"] != "r5" || m["error"] == "" {
 		t.Errorf("error = %v", m)

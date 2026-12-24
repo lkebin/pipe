@@ -77,6 +77,8 @@ export default function (pi: ExtensionAPI) {
 
 	let ws: import("undici").WebSocket | null = null;
 	let meta: Record<string, unknown> | null = null;
+	// Name event that can fire before session_start installs `meta`.
+	let pendingName: string | undefined;
 	let running = false;
 	let reconnectDelay = 1000;
 	let stopped = false;
@@ -245,6 +247,11 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	const register = () => {
+		// pi may apply --name after session_start; refresh before registering.
+		try {
+			const n = sessionManager?.getSessionName?.();
+			if (meta && n) (meta as any).name = n;
+		} catch { /* ignore */ }
 		// No history in register: bridge is a pure router, clients fetch pages via get_history.
 		send({ type: "register", role: "extension", token, session: meta, status: running ? "running" : "idle" });
 	};
@@ -485,7 +492,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			meta = {
 				id: sm.getSessionId(),
-				name: sm.getSessionName() ?? undefined,
+				name: sm.getSessionName() ?? pendingName ?? undefined,
 				cwd: sm.getCwd(),
 				model: (ctx as any).model?.id ?? undefined,
 				sessionFile: sm.getSessionFile() ?? undefined,
@@ -529,6 +536,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.on("session_info_changed", async (event: any) => {
+		pendingName = event.name ?? undefined;
 		if (!meta) return;
 		(meta as any).name = event.name ?? undefined;
 		send({ type: "meta", sessionID: (meta as any).id, session: meta });

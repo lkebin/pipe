@@ -226,13 +226,13 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		}
 		c.sendMsg(&Message{Type: "mkdir_ok", ReqID: m.ReqID, Path: path})
 	case "create_session":
-		tmuxName, err := createSession(m.Path)
+		tmuxName, err := createSession(m.Path, m.Name)
 		if err != nil {
 			logger.Warn("create_session failed", "component", "session", "cwd", m.Path, "err", err)
 			c.sendMsg(&Message{Type: "error", ReqID: m.ReqID, Error: err.Error()})
 			return
 		}
-		logger.Info("session created", "component", "session", "cwd", m.Path, "tmux", tmuxName)
+		logger.Info("session created", "component", "session", "cwd", m.Path, "name", m.Name, "tmux", tmuxName)
 		c.sendMsg(&Message{Type: "session_created", ReqID: m.ReqID, Tmux: tmuxName})
 	case "open_session":
 		if h.subs[c] == nil {

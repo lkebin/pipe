@@ -12,6 +12,8 @@ struct NewSessionView: View {
 	@State private var busy = false
 	@State private var showNewFolder = false
 	@State private var newFolderName = ""
+	@State private var sessionName = ""
+	@State private var autoName = ""
 
 	var body: some View {
 		NavigationStack {
@@ -50,13 +52,18 @@ struct NewSessionView: View {
 									.foregroundStyle(.red)
 									.multilineTextAlignment(.center)
 							}
+							TextField("Session name", text: $sessionName)
+								.textInputAutocapitalization(.never)
+								.autocorrectionDisabled()
+								.textFieldStyle(.roundedBorder)
+								.accessibilityIdentifier("sessionNameField")
 							Text(listing.path)
 								.font(.caption2)
 								.foregroundStyle(.secondary)
 								.lineLimit(1)
 								.truncationMode(.middle)
 							Button {
-								create(in: listing.path)
+								create(in: listing.path, name: sessionName.trimmingCharacters(in: .whitespaces))
 							} label: {
 								HStack {
 									if busy { ProgressView().controlSize(.small) }
@@ -119,7 +126,7 @@ struct NewSessionView: View {
 		client.listDirs(path) { result in
 			loading = false
 			switch result {
-			case .success(let l): listing = l
+			case .success(let l): apply(l)
 			case .failure(let e):
 				error = e.message
 				// Keep the previous listing visible if we had one; otherwise show error state.
@@ -128,10 +135,19 @@ struct NewSessionView: View {
 		}
 	}
 
-	private func create(in cwd: String) {
+	/// Show a listing and default the session name to the folder name unless
+	/// the user already typed a custom one.
+	private func apply(_ l: DirListing) {
+		listing = l
+		let base = (l.path as NSString).lastPathComponent
+		if sessionName.isEmpty || sessionName == autoName { sessionName = base }
+		autoName = base
+	}
+
+	private func create(in cwd: String, name: String) {
 		busy = true
 		error = nil
-		client.createSession(cwd: cwd) { result in
+		client.createSession(cwd: cwd, name: name) { result in
 			busy = false
 			switch result {
 			case .success:
