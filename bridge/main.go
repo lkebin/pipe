@@ -23,22 +23,49 @@ type config struct {
 	Token string `json:"token"`
 }
 
+func readConfig(path string) (config, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return config{}, false
+	}
+	var c config
+	if json.Unmarshal(data, &c) == nil && c.Token != "" {
+		return c, true
+	}
+	return config{}, false
+}
+
+func writeConfig(path string, c config) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, _ := json.MarshalIndent(c, "", "  ")
+	return os.WriteFile(path, data, 0o600)
+}
+
 func loadOrCreateConfig() config {
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".pipe-bridge")
-	path := filepath.Join(dir, "config.json")
-	if data, err := os.ReadFile(path); err == nil {
-		var c config
-		if json.Unmarshal(data, &c) == nil && c.Token != "" {
+	path := configPath()
+	if c, ok := readConfig(path); ok {
+		return c
+	}
+	// Migrate the legacy ~/.pipe-bridge/config.json if present.
+	if legacy := legacyConfigPath(); legacy != path {
+		if c, ok := readConfig(legacy); ok {
+			if err := writeConfig(path, c); err == nil {
+				os.Remove(legacy)
+				log.Printf("migrated config %s -> %s", legacy, path)
+			} else {
+				log.Printf("migrate config failed (%v); using legacy %s", err, legacy)
+			}
 			return c
 		}
 	}
 	buf := make([]byte, 24)
 	rand.Read(buf)
 	c := config{Token: hex.EncodeToString(buf)}
-	os.MkdirAll(dir, 0o700)
-	data, _ := json.MarshalIndent(c, "", "  ")
-	os.WriteFile(path, data, 0o600)
+	if err := writeConfig(path, c); err != nil {
+		log.Fatalf("write config %s: %v", path, err)
+	}
 	log.Printf("generated new token, stored at %s", path)
 	return c
 }
@@ -103,7 +130,7 @@ func main() {
 	if fromFiles {
 		certMode = "file " + *tlsCertFile
 	}
-	log.Printf("pipe-bridge listening on %s (wss, cert: %s; token in ~/.pipe-bridge/config.json)", *listen, certMode)
+	log.Printf("pipe-bridge listening on %s (wss, cert: %s; token in %s)", *listen, certMode, configPath())
 	// Print reachable IPv4 addresses (LAN / VPN) so it's obvious what to enter
 	// in the app when Bonjour doesn't work (e.g. over a VPN).
 	if _, portStr, err := net.SplitHostPort(*listen); err == nil {

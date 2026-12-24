@@ -53,7 +53,7 @@
 
 ## 4. pi 扩展（`extension/pi-pipe.ts`）
 
-- 默认 URL 改为 `wss://127.0.0.1:7473/ws`；`PIPE_BRIDGE_URL` 与 `~/.pipe-bridge/config.json`
+- 默认 URL 改为 `wss://127.0.0.1:7473/ws`；`PIPE_BRIDGE_URL` 与 `$XDG_CONFIG_HOME/pipe/bridge.json`（旧路径 `~/.pipe-bridge/config.json` 回退读取）
   的 `url` 仍可覆盖，行为不变。
 - 证书处理：**只加密不验证**（与 iOS 端一致，等同 gost 的 `InsecureSkipVerify`）。
   扩展跑在 pi 的同一 Node 进程里，不能动进程级 TLS 状态；Node 内置全局 `WebSocket`

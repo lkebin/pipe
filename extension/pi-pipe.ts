@@ -19,23 +19,34 @@ import { fileURLToPath } from "node:url";
 const { Agent, WebSocket: UndiciWebSocket } =
 	createRequire(realpathSync(fileURLToPath(import.meta.url)))("undici") as typeof import("undici");
 
-const LOG = join(homedir(), ".pipe-bridge", "pi-pipe.log");
+// Config/log dir: $XDG_CONFIG_HOME/pipe, else ~/.config/pipe.
+function configDir(): string {
+	const xdg = process.env.XDG_CONFIG_HOME;
+	return join(xdg && xdg.length > 0 ? xdg : join(homedir(), ".config"), "pipe");
+}
+
+const LOG = join(configDir(), "pi-pipe.log");
 function log(...args: unknown[]) {
 	try {
 		appendFileSync(LOG, `${new Date().toISOString()} ${args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")}\n`);
 	} catch { /* ignore */ }
 }
 
-// Read shared bridge config (~/.pipe-bridge/config.json) so any pi session
-// connects without needing env vars. Env vars override the file.
+// Read shared bridge config ($XDG_CONFIG_HOME/pipe/bridge.json, else
+// ~/.config/pipe/bridge.json) so any pi session connects without needing env
+// vars. Env vars override the file. Falls back to the legacy
+// ~/.pipe-bridge/config.json for pre-migration setups.
 function readBridgeConfig(): { token?: string; url?: string } {
-	try {
-		const raw = readFileSync(join(homedir(), ".pipe-bridge", "config.json"), "utf8");
-		const cfg = JSON.parse(raw);
-		return { token: cfg.token, url: cfg.url };
-	} catch {
-		return {};
+	for (const path of [
+		join(configDir(), "bridge.json"),
+		join(homedir(), ".pipe-bridge", "config.json"),
+	]) {
+		try {
+			const cfg = JSON.parse(readFileSync(path, "utf8"));
+			return { token: cfg.token, url: cfg.url };
+		} catch { /* try next */ }
 	}
+	return {};
 }
 
 // Only event types that clients actually consume are forwarded. Events like

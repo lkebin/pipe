@@ -126,7 +126,7 @@ bridge→iOS：
 事件 payload 复用 pi message-types / json 事件结构（透传，bridge 不解析语义）。
 
 ## 7. 连接 / 配对 / 安全
-- bridge 首启生成随机 token，存 `~/.pipe-bridge/config.json`
+- bridge 首启生成随机 token，存 `$XDG_CONFIG_HOME/pipe/bridge.json`（默认 `~/.config/pipe/bridge.json`；旧路径 `~/.pipe-bridge/config.json` 自动迁移）
 - 扩展经 pi 设置/env 配 URL+token；iOS 扫码/手动配对，token 存 Keychain
 - 本期 token 鉴权 + 本地监听；LAN 模式同网段可信；SSH 隧道加密
 - 扩展以 pi 进程权限运行（仅加载可信扩展）

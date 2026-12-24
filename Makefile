@@ -19,8 +19,9 @@ DERIVED      := $(IOS_DIR)/build/DerivedData
 DEVICE_DD    := $(IOS_DIR)/build/device
 APP          := $(DERIVED)/Build/Products/Debug-iphonesimulator/$(SCHEME).app
 
-CONFIG       := $(HOME)/.pipe-bridge/config.json
-PIPE_LOG     := $(HOME)/.pipe-bridge/pi-pipe.log
+CONFIG_DIR   := $(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME),$(HOME)/.config)/pipe
+CONFIG       := $(CONFIG_DIR)/bridge.json
+PIPE_LOG     := $(CONFIG_DIR)/pi-pipe.log
 
 .DEFAULT_GOAL := help
 .PHONY: help build build-bridge build-ios ios-project run-bridge icon icon-check \
