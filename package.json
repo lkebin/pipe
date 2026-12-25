@@ -2,11 +2,26 @@
   "name": "pi-pipe",
   "version": "0.1.0",
   "description": "pi extension that bridges live pi sessions to pipe-bridge (Pipe iOS app)",
-  "keywords": ["pi-package"],
+  "keywords": ["pi-package", "pi", "pipe", "ios", "bridge"],
+  "license": "MIT",
+  "homepage": "https://github.com/lkebin/pipe",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lkebin/pipe.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lkebin/pipe/issues"
+  },
+  "files": [
+    "extension/pi-pipe.ts"
+  ],
   "pi": {
     "extensions": ["./extension/pi-pipe.ts"]
   },
   "dependencies": {
     "undici": "^8.14.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
