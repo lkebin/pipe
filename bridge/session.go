@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Binary overrides set from the -pi / -tmux flags in main.
@@ -253,5 +254,15 @@ func createSession(cwd, sessionName string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("tmux new-session: %v: %s", err, strings.TrimSpace(string(out)))
 	}
-	return name, nil
+	// `tmux new-session -d` reports success even if the command inside exits
+	// immediately (e.g. pi cannot find node in the bridge's PATH). Verify the
+	// session survives briefly so the client gets a real error instead of a
+	// phantom "created" session.
+	for i := 0; i < 6; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if tmuxSessionExists(tmux, name) {
+			return name, nil
+		}
+	}
+	return "", errors.New("tmux session exited immediately after start (check that pi can run in the bridge's environment, e.g. node in PATH)")
 }

@@ -28,6 +28,38 @@ func setupHome(t *testing.T, dirs ...string) string {
 	return home
 }
 
+// newFakeTmux writes a stateful fake tmux: has-session succeeds for sessions
+// recorded in its sessions file, new-session appends the requested name.
+func newFakeTmux(t *testing.T, dir string, initial ...string) (tmuxPath, sessionsFile, argsFile string) {
+	t.Helper()
+	sessionsFile = filepath.Join(dir, "sessions.txt")
+	argsFile = filepath.Join(dir, "args.txt")
+	var b strings.Builder
+	for _, s := range initial {
+		b.WriteString(s + "\n")
+	}
+	if err := os.WriteFile(sessionsFile, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  has-session)\n" +
+		"    name=$(printf '%s' \"$3\" | sed 's/^=//')\n" +
+		"    grep -qxF \"$name\" " + sessionsFile + " 2>/dev/null && exit 0\n" +
+		"    exit 1 ;;\n" +
+		"  new-session)\n" +
+		"    echo \"$4\" >> " + sessionsFile + "\n" +
+		"    printf '%s\\n' \"$@\" > " + argsFile + "\n" +
+		"    exit 0 ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	tmuxPath = filepath.Join(dir, "tmux")
+	if err := os.WriteFile(tmuxPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return tmuxPath, sessionsFile, argsFile
+}
+
 func dirNames(dirs []DirEntry) []string {
 	out := make([]string, len(dirs))
 	for i, d := range dirs {
@@ -140,12 +172,7 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 	home := setupHome(t, "work")
 	// fake tmux recording its argv to a file
 	dir := t.TempDir()
-	argsFile := filepath.Join(dir, "args.txt")
-	fakeTmux := filepath.Join(dir, "tmux")
-	script := "#!/bin/sh\nif [ \"$1\" = has-session ]; then exit 1; fi\nprintf '%s\\n' \"$@\" > " + argsFile + "\nexit 0\n"
-	if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeTmux, _, argsFile := newFakeTmux(t, dir)
 	fakePi := filepath.Join(dir, "pi")
 	if err := os.WriteFile(fakePi, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -207,7 +234,6 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 	}
 	tmuxBinOverride = fakeTmux
 	// empty name → pipe-<sequence>
-	_ = os.Remove(argsFile)
 	name2, err := createSession(work, "")
 	if err != nil {
 		t.Fatalf("createSession(empty name): %v", err)
@@ -226,18 +252,8 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 func TestCreateSessionSanitizesAndDedupesTmuxName(t *testing.T) {
 	home := setupHome(t, "work")
 	dir := t.TempDir()
-	argsFile := filepath.Join(dir, "args.txt")
 	// Fake tmux: "my-proj" already exists, so the new session must become "my-proj-2".
-	script := "#!/bin/sh\n" +
-		"if [ \"$1\" = has-session ]; then\n" +
-		"  [ \"$3\" = \"=my-proj\" ] && exit 0\n" +
-		"  exit 1\n" +
-		"fi\n" +
-		"printf '%s\\n' \"$@\" > " + argsFile + "\nexit 0\n"
-	fakeTmux := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeTmux, _, _ := newFakeTmux(t, dir, "my-proj")
 	fakePi := filepath.Join(dir, "pi")
 	if err := os.WriteFile(fakePi, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -267,16 +283,7 @@ func TestCreateSessionEmptyNameUsesSequence(t *testing.T) {
 	home := setupHome(t, "work")
 	dir := t.TempDir()
 	// Fake tmux: pipe-1 and pipe-2 already exist.
-	script := "#!/bin/sh\n" +
-		"if [ \"$1\" = has-session ]; then\n" +
-		"  case \"$3\" in =pipe-1|\"=pipe-2\") exit 0 ;; esac\n" +
-		"  exit 1\n" +
-		"fi\n" +
-		"exit 0\n"
-	fakeTmux := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeTmux, _, _ := newFakeTmux(t, dir, "pipe-1", "pipe-2")
 	fakePi := filepath.Join(dir, "pi")
 	if err := os.WriteFile(fakePi, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -297,12 +304,7 @@ func TestCreateSessionEmptyNameUsesSequence(t *testing.T) {
 func TestSessionCommandsOverWS(t *testing.T) {
 	home := setupHome(t, "proj1")
 	dir := t.TempDir()
-	fakeTmux := filepath.Join(dir, "tmux")
-	// has-session fails → no existing tmux session with that name
-	script := "#!/bin/sh\nif [ \"$1\" = has-session ]; then exit 1; fi\nexit 0\n"
-	if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeTmux, _, _ := newFakeTmux(t, dir)
 	fakePi := filepath.Join(dir, "pi")
 	if err := os.WriteFile(fakePi, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -367,5 +369,27 @@ func TestTmuxEnvStripsSessionVars(t *testing.T) {
 	}
 	if !found {
 		t.Error("tmuxEnv dropped unrelated variables")
+	}
+}
+
+func TestCreateSessionReportsImmediateExit(t *testing.T) {
+	home := setupHome(t, "work")
+	dir := t.TempDir()
+	// Fake tmux: new-session succeeds but the session immediately disappears.
+	script := "#!/bin/sh\nif [ \"$1\" = has-session ]; then exit 1; fi\nexit 0\n"
+	fakeTmux := filepath.Join(dir, "tmux")
+	if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakePi := filepath.Join(dir, "pi")
+	if err := os.WriteFile(fakePi, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tmuxBinOverride = fakeTmux
+	piBinOverride = fakePi
+	t.Cleanup(func() { tmuxBinOverride = ""; piBinOverride = "" })
+
+	if _, err := createSession(filepath.Join(home, "work"), "dies"); err == nil {
+		t.Error("createSession should error when the tmux session exits immediately")
 	}
 }
