@@ -32,7 +32,7 @@ jobs:
             bin="pipe-bridge"
             [ "$os" = windows ] && bin="pipe-bridge.exe"
             (cd bridge && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
-              go build -trimpath -ldflags "-s -w" -o "../../$dir/$bin" .)
+              go build -trimpath -ldflags "-s -w" -o "../$dir/$bin" .)
             if [ "$os" = windows ]; then
               (cd "$dir" && zip -q -r "../pipe-bridge_${VERSION}_${os}_${arch}.zip" "$bin")
             else
