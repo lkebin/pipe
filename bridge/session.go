@@ -169,8 +169,25 @@ func sanitizeTmuxName(name string) string {
 	return name
 }
 
+// tmuxEnv returns the current environment without TMUX/TMUX_PANE. A bridge
+// started from inside an old tmux session (or via an SSH session that forwarded
+// TMUX) would otherwise hand tmux a stale socket path, making new-session fail
+// even though tmux could start its own server.
+func tmuxEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
+}
+
 func tmuxSessionExists(tmux, name string) bool {
-	return exec.Command(tmux, "has-session", "-t", "="+name).Run() == nil
+	cmd := exec.Command(tmux, "has-session", "-t", "="+name)
+	cmd.Env = tmuxEnv()
+	return cmd.Run() == nil
 }
 
 func validateSessionName(name string) error {
@@ -231,6 +248,7 @@ func createSession(cwd, sessionName string) (string, error) {
 		}
 	}
 	cmd := exec.Command(tmux, "new-session", "-d", "-s", name, "-c", real, cmdline)
+	cmd.Env = tmuxEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("tmux new-session: %v: %s", err, strings.TrimSpace(string(out)))

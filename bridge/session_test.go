@@ -348,3 +348,24 @@ func TestSessionCommandsOverWS(t *testing.T) {
 		t.Errorf("error = %v", m)
 	}
 }
+
+func TestTmuxEnvStripsSessionVars(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/stale-socket,1,0")
+	t.Setenv("TMUX_PANE", "%3")
+	t.Setenv("KEEP_ME", "1")
+	env := tmuxEnv()
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "TMUX=") || strings.HasPrefix(kv, "TMUX_PANE=") {
+			t.Errorf("tmuxEnv leaked %q", kv)
+		}
+	}
+	found := false
+	for _, kv := range env {
+		if kv == "KEEP_ME=1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("tmuxEnv dropped unrelated variables")
+	}
+}
