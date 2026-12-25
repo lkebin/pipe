@@ -271,8 +271,44 @@ final class BridgeClientTests: XCTestCase {
 
 	func testBridgeURLUsesWSS() {
 		let url = BridgeClient.bridgeURL(host: "192.168.1.9", port: "7473")
-		XCTAssertEqual(url.absoluteString, "wss://192.168.1.9:7473/ws")
-		XCTAssertEqual(url.scheme, "wss")
+		XCTAssertEqual(url?.absoluteString, "wss://192.168.1.9:7473/ws")
+		XCTAssertEqual(url?.scheme, "wss")
+		XCTAssertEqual(BridgeClient.bridgeURL(host: "::1", port: "7473")?.absoluteString, "wss://[::1]:7473/ws")
+		XCTAssertNil(BridgeClient.bridgeURL(host: "192.168.1.9:7473", port: "7473"))
+		XCTAssertNil(BridgeClient.bridgeURL(host: "10.0.0.1", port: "74a73"))
+		XCTAssertNil(BridgeClient.bridgeURL(host: "", port: "7473"))
+	}
+
+	func testInvalidHostFailsFast() {
+		let c = BridgeClient()
+		c.host = "192.168.1.9:7473"
+		c.port = "7473"
+		c.token = "x"
+		c.connect()
+		XCTAssertEqual(c.state, .failed("Invalid host:port"))
+	}
+
+	func testHistoryRequestTimesOut() async throws {
+		let c = BridgeClient()
+		c.requestTimeout = 0.2
+		c.openSession("s1")
+		XCTAssertTrue(c.histInitialLoading)
+		try await Task.sleep(nanoseconds: 500_000_000)
+		XCTAssertFalse(c.histInitialLoading)
+		XCTAssertFalse(c.histLoading)
+		XCTAssertEqual(c.chatItems.last?.kind, .notice)
+		XCTAssertEqual(c.chatItems.last?.text, "✗ History request timed out")
+	}
+
+	func testDisconnectFailsPendingRequests() async throws {
+		let c = BridgeClient()
+		send(c, ["type": "hello_ack"])
+		var err: String?
+		let exp = expectation(description: "disconnect fails pending")
+		c.createSession(cwd: "/Users/x") { if case .failure(let e) = $0 { err = e.message; exp.fulfill() } }
+		c.disconnect()
+		await fulfillment(of: [exp], timeout: 2)
+		XCTAssertEqual(err, "Disconnected")
 	}
 
 	// MARK: - Connection failure handling

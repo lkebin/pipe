@@ -43,6 +43,7 @@ extension BridgeDiscovery: NetServiceBrowserDelegate, NetServiceDelegate {
 	nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
 		Task { @MainActor in
 			// Re-appeared (e.g. bridge re-registration): cancel pending removal.
+			guard self.browser != nil else { return }
 			self.removalTasks[service.name]?.cancel()
 			self.removalTasks[service.name] = nil
 			service.delegate = self
@@ -74,6 +75,7 @@ extension BridgeDiscovery: NetServiceBrowserDelegate, NetServiceDelegate {
 		let hostName = (sender.hostName ?? "").hasSuffix(".") ? String((sender.hostName ?? "").dropLast()) : (sender.hostName ?? "")
 		let ip = Self.bestIPv4(from: sender.addresses) ?? hostName
 		Task { @MainActor in
+			self.resolving.removeAll { $0 === sender }
 			guard !ip.isEmpty, sender.port > 0 else { return }
 			self.byName[name] = DiscoveredBridge(id: name, name: name, host: ip, port: port)
 			self.publish()
@@ -81,7 +83,9 @@ extension BridgeDiscovery: NetServiceBrowserDelegate, NetServiceDelegate {
 	}
 
 	nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-		// ignore
+		Task { @MainActor in
+			self.resolving.removeAll { $0 === sender }
+		}
 	}
 
 	/// Best non-link-local IPv4 from the resolved addresses (private ranges preferred).

@@ -154,8 +154,21 @@ final class BridgeClient: ObservableObject {
 		pendingDelta = ""
 	}
 
-	static func bridgeURL(host: String, port: String) -> URL {
-		URL(string: "wss://\(host):\(port)/ws")!
+	static func bridgeURL(host: String, port: String) -> URL? {
+		let h = host.trimmingCharacters(in: .whitespaces)
+		guard !h.isEmpty, let p = Int(port), (1...65535).contains(p) else { return nil }
+		let hostPart: String
+		if h.hasPrefix("[") && h.hasSuffix("]") {
+			hostPart = h
+		} else {
+			let colons = h.filter { $0 == ":" }.count
+			if colons >= 2 { hostPart = "[\(h)]" }        // IPv6 literal
+			else if colons == 1 { return nil }              // e.g. pasted "host:port"
+			else { hostPart = h }
+		}
+		let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-[]:")
+		guard hostPart.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+		return URL(string: "wss://\(hostPart):\(p)/ws")
 	}
 
 	func connect() {
@@ -164,8 +177,13 @@ final class BridgeClient: ObservableObject {
 		reconnectTimer?.invalidate(); reconnectTimer = nil
 		connectTimeoutTask?.cancel(); connectTimeoutTask = nil
 		task?.cancel(with: .normalClosure, reason: nil)
+		let url: URL
+		guard let u = Self.bridgeURL(host: host, port: port) else {
+			state = .failed("Invalid host:port")
+			return
+		}
+		url = u
 		state = .connecting
-		let url = Self.bridgeURL(host: host, port: port)
 		let t = session.webSocketTask(with: url)
 		task = t
 		t.resume()
@@ -206,6 +224,7 @@ final class BridgeClient: ObservableObject {
 		failureCount = 0
 		task?.cancel(with: .normalClosure, reason: nil)
 		task = nil
+		failPendingRequests("Disconnected")
 		state = .disconnected
 		sessions = []
 		currentBridgeID = nil
@@ -341,6 +360,14 @@ final class BridgeClient: ObservableObject {
 	private func requestHistory(_ id: String, mode: String, before: String? = nil) {
 		let reqId = UUID().uuidString
 		pendingHistory[reqId] = (session: id, mode: mode)
+		startTimeout(reqId) { [weak self] in
+			guard let self else { return }
+			self.pendingTimers.removeValue(forKey: reqId)
+			guard self.pendingHistory.removeValue(forKey: reqId) != nil else { return }
+			self.histLoading = false
+			self.histInitialLoading = false
+			self.chatItems.append(ChatItem(id: UUID().uuidString, kind: .notice, text: "✗ History request timed out"))
+		}
 		var req: [String: Any] = ["type": "get_history", "sessionID": id, "limit": 50, "reqId": reqId]
 		if let b = before { req["before"] = b }
 		send(req)
@@ -354,7 +381,9 @@ final class BridgeClient: ObservableObject {
 		let reqId = UUID().uuidString
 		pendingDirs[reqId] = completion
 		startTimeout(reqId) { [weak self] in
-			guard let cb = self?.pendingDirs.removeValue(forKey: reqId) else { return }
+			guard let self else { return }
+			self.pendingTimers.removeValue(forKey: reqId)
+			guard let cb = self.pendingDirs.removeValue(forKey: reqId) else { return }
 			cb(.failure(BridgeRequestError(message: "Request timed out")))
 		}
 		var req: [String: Any] = ["type": "list_dirs", "reqId": reqId]
@@ -367,7 +396,9 @@ final class BridgeClient: ObservableObject {
 		let reqId = UUID().uuidString
 		pendingMkdirs[reqId] = completion
 		startTimeout(reqId) { [weak self] in
-			guard let cb = self?.pendingMkdirs.removeValue(forKey: reqId) else { return }
+			guard let self else { return }
+			self.pendingTimers.removeValue(forKey: reqId)
+			guard let cb = self.pendingMkdirs.removeValue(forKey: reqId) else { return }
 			cb(.failure(BridgeRequestError(message: "Request timed out")))
 		}
 		send(["type": "mkdir", "reqId": reqId, "parent": parent, "name": name])
@@ -379,7 +410,9 @@ final class BridgeClient: ObservableObject {
 		let reqId = UUID().uuidString
 		pendingCreate[reqId] = completion
 		startTimeout(reqId) { [weak self] in
-			guard let cb = self?.pendingCreate.removeValue(forKey: reqId) else { return }
+			guard let self else { return }
+			self.pendingTimers.removeValue(forKey: reqId)
+			guard let cb = self.pendingCreate.removeValue(forKey: reqId) else { return }
 			cb(.failure(BridgeRequestError(message: "Request timed out")))
 		}
 		var req: [String: Any] = ["type": "create_session", "reqId": reqId, "path": cwd]
@@ -408,6 +441,9 @@ final class BridgeClient: ObservableObject {
 		creates.values.forEach { $0(.failure(err)) }
 		pendingTimers.values.forEach { $0.invalidate() }
 		pendingTimers.removeAll()
+		pendingHistory.removeAll()
+		histLoading = false
+		histInitialLoading = false
 	}
 
 	func loadOlder() -> Bool {
@@ -518,8 +554,12 @@ final class BridgeClient: ObservableObject {
 	var sentForTesting: [[String: Any]] = []
 
 	private func recordSent(_ obj: [String: Any]) {
-		sentForTesting.append(obj)
+		#if DEBUG
+		var copy = obj
+		copy["token"] = nil // never retain the bearer token in the test buffer
+		sentForTesting.append(copy)
 		if sentForTesting.count > 100 { sentForTesting.removeFirst(sentForTesting.count - 100) }
+		#endif
 	}
 
 	/// Test hook: replaces the WebSocket send path for locally-tracked messages.
@@ -732,6 +772,7 @@ final class BridgeClient: ObservableObject {
 				break
 			}
 			if msg.contains("token") || msg.contains("unknown role") {
+				failPendingRequests(msg)
 				state = .failed(msg)
 			} else if let sid = obj["sessionID"] as? String, sid == currentSessionID {
 				for i in chatItems.indices where chatItems[i].detailLoading {
@@ -741,7 +782,9 @@ final class BridgeClient: ObservableObject {
 			}
 		case "history":
 			// Correlate by reqId so stale / foreign pages never clobber the view.
-			guard let reqId = obj["reqId"] as? String, let pending = pendingHistory.removeValue(forKey: reqId) else { break }
+			guard let reqId = obj["reqId"] as? String else { break }
+			finishRequest(reqId)
+			guard let pending = pendingHistory.removeValue(forKey: reqId) else { break }
 			guard pending.session == currentSessionID else { break }
 			if let sid = obj["sessionID"] as? String, sid != currentSessionID { break }
 			if let entries = obj["entries"] as? [[String: Any]] {

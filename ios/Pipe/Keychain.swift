@@ -37,11 +37,17 @@ enum Keychain {
 	}
 
 	private static func write(_ account: String, _ data: Data) {
-		SecItemDelete(query(account) as CFDictionary)
-		var add = query(account)
-		add[kSecValueData as String] = data
-		add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-		SecItemAdd(add as CFDictionary, nil)
+		let q = query(account)
+		let attrs: [String: Any] = [kSecValueData as String: data]
+		let status = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+		if status == errSecItemNotFound {
+			var add = q
+			add[kSecValueData as String] = data
+			// Device-only: the bridge token grants control of the desktop agent
+			// and must not leave the device via backups.
+			add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+			SecItemAdd(add as CFDictionary, nil)
+		}
 	}
 
 	// MARK: - Bridge profiles

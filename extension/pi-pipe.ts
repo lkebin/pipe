@@ -184,8 +184,10 @@ export default function (pi: ExtensionAPI) {
 					...(summary ? { toolSummary: summary } : {}),
 				} };
 			}
-			return e;
-		});
+			if (role === "user" || role === "assistant" || role === "toolResult") return e;
+			// Never ship system/custom/compaction entries (same invariant as live events).
+			return null;
+		}).filter((e) => e !== null);
 
 	// Sanitize a live event so streaming carries no heavy thinking/tool content.
 	// Returns null for events that should be dropped entirely.
@@ -490,6 +492,7 @@ export default function (pi: ExtensionAPI) {
 			} catch {
 				running = false;
 			}
+			const prevSessionID = (meta as any)?.id;
 			meta = {
 				id: sm.getSessionId(),
 				name: sm.getSessionName() ?? pendingName ?? undefined,
@@ -503,6 +506,16 @@ export default function (pi: ExtensionAPI) {
 				/* ignore */
 			}
 			log("session meta id:", (meta as any).id);
+			// Session replaced without a shutdown (or a stale open socket): start
+			// a fresh connection so the bridge registers the new session id.
+			if (ws && prevSessionID && prevSessionID !== (meta as any).id) {
+				try { ws.close(); } catch {}
+				ws = null;
+				if (wsAgent) {
+					wsAgent.destroy().catch(() => {});
+					wsAgent = null;
+				}
+			}
 			connect();
 		} catch (e) {
 			log("session_start handler failed:", String(e));
@@ -568,9 +581,13 @@ export default function (pi: ExtensionAPI) {
 		const reason = _event?.reason;
 		log("session_shutdown reason:", reason);
 		// Only a real quit permanently stops us; resume/new/reload/fork will
-		// fire session_start again and must reconnect.
-		if (reason === "quit") stopped = true;
-		else switching = true; // suppress auto-reconnect until next session_start
+		// fire session_start again and must reconnect. Unknown reasons are
+		// treated as an exit so we never loop reconnecting against a dead runtime.
+		if (reason === "reload" || reason === "new" || reason === "resume" || reason === "fork") {
+			switching = true; // suppress auto-reconnect until next session_start
+		} else {
+			stopped = true;
+		}
 		if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
 		try {
 			ws?.close();
