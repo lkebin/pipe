@@ -61,7 +61,7 @@ run-bridge: build-bridge ## Run bridge in the foreground (wss; pass TLS_CERT=...
 
 install-ext: ## Symlink pi-pipe into pi's global extensions dir (installs npm deps on first run)
 	@mkdir -p $(dir $(EXT_DST))
-	@test -d $(CURDIR)/extension/node_modules/undici || (cd $(CURDIR)/extension && npm install --silent)
+	@test -d $(CURDIR)/node_modules/undici || (cd $(CURDIR) && npm install --silent)
 	@ln -sf $(CURDIR)/$(EXT_SRC) $(EXT_DST)
 	@echo "installed $(EXT_DST) -> $(CURDIR)/$(EXT_SRC)"
 	@echo "reload pi (/reload) or start a new pi session to activate"

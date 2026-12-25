@@ -1,0 +1,12 @@
+{
+  "name": "pi-pipe",
+  "version": "0.1.0",
+  "description": "pi extension that bridges live pi sessions to pipe-bridge (Pipe iOS app)",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extension/pi-pipe.ts"]
+  },
+  "dependencies": {
+    "undici": "^8.14.0"
+  }
+}
