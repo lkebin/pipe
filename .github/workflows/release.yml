@@ -47,3 +47,11 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
           generate_release_notes: true
+
+      - name: Notify homebrew-tap
+        env:
+          GH_TOKEN: ${{ secrets.TAP_DISPATCH_TOKEN }}
+        run: |
+          gh api repos/lkebin/homebrew-tap/dispatches \
+            -f event_type=formula-release \
+            -f client_payload='{"formula":"pipe-bridge"}'
