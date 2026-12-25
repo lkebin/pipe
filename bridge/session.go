@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,8 +184,11 @@ func validateSessionName(name string) error {
 	return nil
 }
 
-// createSession starts a detached tmux session running pi in cwd.
+// createSession starts a pi session in cwd. When tmux is available it runs pi
+// inside a detached tmux session; otherwise (e.g. headless servers without
+// tmux) it spawns pi directly, detached from the bridge process.
 // sessionName is passed to pi via --name when non-empty.
+// It returns the tmux session name, or "direct" for the direct launcher.
 func createSession(cwd, sessionName string) (string, error) {
 	if err := validateSessionName(sessionName); err != nil {
 		return "", err
@@ -197,13 +201,45 @@ func createSession(cwd, sessionName string) (string, error) {
 	if err != nil || !fi.IsDir() {
 		return "", errors.New("not a directory")
 	}
-	tmux, err := findBinary(tmuxBinOverride, "tmux")
-	if err != nil {
-		return "", err
-	}
 	pi, err := findBinary(piBinOverride, "pi")
 	if err != nil {
 		return "", err
+	}
+	tmux, tmuxErr := findBinary(tmuxBinOverride, "tmux")
+	if tmuxErr != nil {
+		// No tmux: launch pi in RPC mode, detached from the bridge process.
+		// RPC mode keeps pi alive without a TTY as long as stdin stays open and
+		// stdout is drained; the pi-pipe extension still connects to the bridge.
+		args := []string{"--mode", "rpc"}
+		if sessionName != "" {
+			args = append(args, "--name", sessionName)
+		}
+		cmd := exec.Command(pi, args...)
+		cmd.Dir = real
+		detachProcess(cmd)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			return "", fmt.Errorf("pi stdin pipe: %w", err)
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return "", fmt.Errorf("pi stdout pipe: %w", err)
+		}
+		if err := cmd.Start(); err != nil {
+			return "", fmt.Errorf("start pi: %w", err)
+		}
+		go func() {
+			// Keep stdin open (so pi doesn't see EOF and shut down) while
+			// draining stdout so pi never blocks on a full pipe.
+			_, _ = io.Copy(io.Discard, stdout)
+			_ = stdin.Close()
+		}()
+		// Reap the child while the bridge is alive; the detached process keeps
+		// running after the bridge exits.
+		go func() { _ = cmd.Wait() }()
+		logger.Info("session started directly (tmux not found)", "component", "session",
+			"cwd", real, "name", sessionName)
+		return "direct", nil
 	}
 	cmdline := shellQuote(pi)
 	if sessionName != "" {
