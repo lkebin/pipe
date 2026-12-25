@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -201,6 +204,54 @@ func validateSessionName(name string) error {
 	return nil
 }
 
+// loginShell returns the user's login shell ($SHELL, /etc/passwd, /bin/sh).
+func loginShell() string {
+	if s := os.Getenv("SHELL"); s != "" {
+		return s
+	}
+	if u, err := user.Current(); err == nil {
+		if f, err := os.Open("/etc/passwd"); err == nil {
+			defer f.Close()
+			sc := bufio.NewScanner(f)
+			for sc.Scan() {
+				parts := strings.Split(sc.Text(), ":")
+				if len(parts) >= 7 && parts[0] == u.Username && parts[6] != "" {
+					return parts[6]
+				}
+			}
+		}
+		if runtime.GOOS == "darwin" {
+			if out, err := exec.Command("dscl", ".", "-read", "/Users/"+u.Username, "UserShell").Output(); err == nil {
+				if idx := strings.Index(string(out), "UserShell:"); idx >= 0 {
+					if sh := strings.TrimSpace(string(out)[idx+len("UserShell:"):]); sh != "" {
+						return sh
+					}
+				}
+			}
+		}
+	}
+	return "/bin/sh"
+}
+
+// piCommandLine builds the command tmux runs for a new session. tmux runs a
+// plain `-c` non-interactive shell when given a shell-command, which does NOT
+// load ~/.zshrc (nvm PATH, API keys, proxies, ...). Launching pi through the
+// user's interactive login shell restores the same environment the user gets
+// in a terminal.
+func piCommandLine(pi, sessionName string) string {
+	cmd := "exec " + shellQuote(pi)
+	if sessionName != "" {
+		cmd += " --name " + shellQuote(sessionName)
+	}
+	sh := loginShell()
+	switch filepath.Base(sh) {
+	case "zsh", "bash", "fish":
+		return shellQuote(sh) + " -ilc " + shellQuote(cmd)
+	default:
+		return shellQuote(sh) + " -lc " + shellQuote(cmd)
+	}
+}
+
 // createSession starts a detached tmux session running pi in cwd.
 // sessionName is passed to pi via --name when non-empty.
 func createSession(cwd, sessionName string) (string, error) {
@@ -223,10 +274,7 @@ func createSession(cwd, sessionName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cmdline := shellQuote(pi)
-	if sessionName != "" {
-		cmdline += " --name " + shellQuote(sessionName)
-	}
+	cmdline := piCommandLine(pi, sessionName)
 	// tmux session name: the custom name (sanitized, made unique), or pipe-<N>
 	// with the smallest unused sequence number when the name is empty.
 	name := ""
