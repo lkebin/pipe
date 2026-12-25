@@ -363,16 +363,28 @@ final class BridgeClientTests: XCTestCase {
 		defer { Keychain.saveBridges(saved) }
 		let c = BridgeClient()
 		let p = c.addBridge(name: "old", host: "10.0.0.1", port: "7473", token: "t1")
+		XCTAssertTrue(p.insecure, "insecure defaults to true")
 		var edited = p
-		edited.name = "new"; edited.host = "10.0.0.2"; edited.port = "8888"; edited.token = "t2"
+		edited.name = "new"; edited.host = "10.0.0.2"; edited.port = "8888"; edited.token = "t2"; edited.insecure = false
 		c.updateBridge(edited)
 		let updated = c.bridges.first(where: { $0.id == p.id })
 		XCTAssertEqual(updated?.name, "new")
 		XCTAssertEqual(updated?.host, "10.0.0.2")
 		XCTAssertEqual(updated?.port, "8888")
 		XCTAssertEqual(updated?.token, "t2")
+		XCTAssertEqual(updated?.insecure, false)
 		XCTAssertEqual(c.bridges.filter { $0.id == p.id }.count, 1, "update must not duplicate")
 		c.removeBridge(edited)
+	}
+
+	func testBridgeProfileInsecureDefaultsTrueForLegacyJSON() throws {
+		let legacy = #"{"id":"11111111-1111-1111-1111-111111111111","name":"old","host":"1.2.3.4","port":"7473","token":"t"}"#
+		let p = try JSONDecoder().decode(BridgeProfile.self, from: Data(legacy.utf8))
+		XCTAssertTrue(p.insecure, "missing insecure field must default to true")
+		var off = p
+		off.insecure = false
+		let roundTrip = try JSONDecoder().decode(BridgeProfile.self, from: JSONEncoder().encode(off))
+		XCTAssertFalse(roundTrip.insecure)
 	}
 
 	// MARK: - Queued (steer / follow-up) bubbles

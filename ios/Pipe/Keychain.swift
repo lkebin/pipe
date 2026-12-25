@@ -8,6 +8,31 @@ struct BridgeProfile: Identifiable, Codable, Hashable {
 	var host: String
 	var port: String
 	var token: String
+	/// When true (default) the bridge's self-signed certificate is accepted
+	/// without verification. Disable to require normal TLS verification.
+	var insecure: Bool = true
+
+	init(id: UUID = UUID(), name: String, host: String, port: String, token: String, insecure: Bool = true) {
+		self.id = id
+		self.name = name
+		self.host = host
+		self.port = port
+		self.token = token
+		self.insecure = insecure
+	}
+
+	enum CodingKeys: String, CodingKey { case id, name, host, port, token, insecure }
+
+	init(from decoder: Decoder) throws {
+		let c = try decoder.container(keyedBy: CodingKeys.self)
+		id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+		name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+		host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+		port = try c.decodeIfPresent(String.self, forKey: .port) ?? "7473"
+		token = try c.decodeIfPresent(String.self, forKey: .token) ?? ""
+		// Profiles saved before this field existed default to insecure.
+		insecure = try c.decodeIfPresent(Bool.self, forKey: .insecure) ?? true
+	}
 
 	var displayName: String {
 		name.isEmpty ? host : name

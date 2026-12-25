@@ -2,13 +2,26 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// Accepts any server certificate (encryption-only trust model; spec 2026-12-23-wss-tls).
+/// Server-trust delegate: accepts any certificate while `acceptAny` is true
+/// (insecure mode, default); otherwise falls back to system TLS verification.
 final class TLSAcceptAllDelegate: NSObject, URLSessionDelegate {
+	private let lock = NSLock()
+	private var _acceptAny = true
+
+	var acceptAny: Bool {
+		get { lock.lock(); defer { lock.unlock() }; return _acceptAny }
+		set { lock.lock(); _acceptAny = newValue; lock.unlock() }
+	}
+
 	func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
 	                completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
 		if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
 		   let trust = challenge.protectionSpace.serverTrust {
-			completionHandler(.useCredential, URLCredential(trust: trust))
+			if acceptAny {
+				completionHandler(.useCredential, URLCredential(trust: trust))
+			} else {
+				completionHandler(.performDefaultHandling, nil)
+			}
 		} else {
 			completionHandler(.performDefaultHandling, nil)
 		}
@@ -64,6 +77,8 @@ final class BridgeClient: ObservableObject {
 	@Published var host = "127.0.0.1"
 	@Published var port = "7473"
 	@Published var token = ""
+	/// Accept any server certificate (default true; mirrored from the profile's insecure flag).
+	var insecure = true
 	@Published var currentSessionID: String?
 	@Published var bridges: [BridgeProfile] = []
 	@Published var currentBridgeID: UUID?
@@ -183,6 +198,7 @@ final class BridgeClient: ObservableObject {
 			return
 		}
 		url = u
+		tlsDelegate.acceptAny = insecure
 		state = .connecting
 		let t = session.webSocketTask(with: url)
 		task = t
@@ -235,6 +251,7 @@ final class BridgeClient: ObservableObject {
 	/// Connect to a saved bridge profile.
 	func connect(to bridge: BridgeProfile) {
 		host = bridge.host; port = bridge.port; token = bridge.token
+		insecure = bridge.insecure
 		currentBridgeID = bridge.id
 		failureCount = 0
 		reconnectDelay = 1
@@ -243,8 +260,8 @@ final class BridgeClient: ObservableObject {
 
 	/// Save (or update) a bridge profile.
 	@discardableResult
-	func addBridge(name: String, host: String, port: String, token: String) -> BridgeProfile {
-		let profile = BridgeProfile(name: name.isEmpty ? host : name, host: host, port: port, token: token)
+	func addBridge(name: String, host: String, port: String, token: String, insecure: Bool = true) -> BridgeProfile {
+		let profile = BridgeProfile(name: name.isEmpty ? host : name, host: host, port: port, token: token, insecure: insecure)
 		bridges.append(profile)
 		Keychain.saveBridges(bridges)
 		return profile

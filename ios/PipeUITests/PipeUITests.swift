@@ -140,10 +140,11 @@ final class PipeUITests: XCTestCase {
 			XCTAssertTrue(hostField.waitForExistence(timeout: 5))
 			hostField.tap()
 			hostField.typeText(host)
-			let tokenField = app.textFields["Token"]
+			let tokenField = app.secureTextFields["Token"]
 			tokenField.tap()
 			tokenField.typeText(token)
 			app.buttons["Save"].firstMatch.tap()
+			XCTAssertTrue(app.textFields["Host"].waitForNonExistence(timeout: 5), "bridge sheet should dismiss after Save")
 		}
 
 		addBridge(host: "10.9.9.1", token: "tok-a")
@@ -180,9 +181,10 @@ final class PipeUITests: XCTestCase {
 		let hostField = app.textFields["Host"]
 		XCTAssertTrue(hostField.waitForExistence(timeout: 5))
 		hostField.tap(); hostField.typeText("10.9.9.5")
-		let tokenField = app.textFields["Token"]
+		let tokenField = app.secureTextFields["Token"]
 		tokenField.tap(); tokenField.typeText("tok-e")
 		app.buttons["Save"].firstMatch.tap()
+		XCTAssertTrue(app.textFields["Host"].waitForNonExistence(timeout: 5), "bridge sheet should dismiss after Save")
 		XCTAssertTrue(app.staticTexts["10.9.9.5"].waitForExistence(timeout: 5))
 
 		// Swipe right on the row → Edit.
@@ -201,6 +203,7 @@ final class PipeUITests: XCTestCase {
 		editHost.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
 		editHost.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "10.9.9.6")
 		app.buttons["Save"].firstMatch.tap()
+		XCTAssertTrue(app.navigationBars["Edit Bridge"].waitForNonExistence(timeout: 5), "edit sheet should dismiss after Save")
 		XCTAssertTrue(app.staticTexts["10.9.9.6"].waitForExistence(timeout: 5), "edited host should show")
 		XCTAssertFalse(app.staticTexts["10.9.9.5"].exists, "old host should be replaced")
 

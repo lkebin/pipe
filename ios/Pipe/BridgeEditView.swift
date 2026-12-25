@@ -8,6 +8,8 @@ struct BridgeEditView: View {
 	@State private var host: String
 	@State private var port: String
 	@State private var token: String
+	@State private var insecure: Bool
+	@State private var showToken = false
 	private let editing: BridgeProfile?
 
 	init(name: String = "", host: String = "", port: String = "7473", token: String = "") {
@@ -16,6 +18,7 @@ struct BridgeEditView: View {
 		_host = State(initialValue: host)
 		_port = State(initialValue: port)
 		_token = State(initialValue: token)
+		_insecure = State(initialValue: true)
 	}
 
 	init(editing profile: BridgeProfile) {
@@ -24,6 +27,7 @@ struct BridgeEditView: View {
 		_host = State(initialValue: profile.host)
 		_port = State(initialValue: profile.port)
 		_token = State(initialValue: profile.token)
+		_insecure = State(initialValue: profile.insecure)
 	}
 
 	private var valid: Bool {
@@ -41,8 +45,34 @@ struct BridgeEditView: View {
 						.textInputAutocapitalization(.never).autocorrectionDisabled()
 						.keyboardType(.URL)
 					TextField("Port", text: $port).keyboardType(.numberPad)
-					TextField("Token", text: $token)
+					HStack(spacing: 8) {
+						Group {
+							if showToken {
+								TextField("Token", text: $token)
+							} else {
+								SecureField("Token", text: $token)
+							}
+						}
 						.textInputAutocapitalization(.never).autocorrectionDisabled()
+						// .oneTimeCode opts out of password AutoFill / the "Save Password?" prompt.
+						.textContentType(.oneTimeCode)
+						.accessibilityIdentifier("tokenField")
+						Button {
+							showToken.toggle()
+						} label: {
+							Image(systemName: showToken ? "eye.slash" : "eye")
+								.foregroundStyle(.secondary)
+						}
+						.buttonStyle(.borderless)
+						.accessibilityLabel(showToken ? "Hide token" : "Show token")
+						.accessibilityIdentifier("toggleTokenVisibility")
+					}
+				}
+				Section {
+					Toggle("Allow insecure certificates", isOn: $insecure)
+						.accessibilityIdentifier("insecureToggle")
+				} footer: {
+					Text("On by default: accepts the bridge's self-signed certificate without verification. Turn off to require normal TLS verification.")
 				}
 				Section {
 					Button("Save & Connect") { save(connect: true) }
@@ -77,10 +107,11 @@ struct BridgeEditView: View {
 			existing.host = trimmedHost
 			existing.port = trimmedPort
 			existing.token = trimmedToken
+			existing.insecure = insecure
 			client.updateBridge(existing)
 			profile = existing
 		} else {
-			profile = client.addBridge(name: trimmedName, host: trimmedHost, port: trimmedPort, token: trimmedToken)
+			profile = client.addBridge(name: trimmedName, host: trimmedHost, port: trimmedPort, token: trimmedToken, insecure: insecure)
 		}
 		dismiss()
 		if connect { client.connect(to: profile) }
