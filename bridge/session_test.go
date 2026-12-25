@@ -207,8 +207,8 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 	if !strings.Contains(args[6], "--name") || !strings.Contains(args[6], "my proj") {
 		t.Errorf("command arg %q should pass --name with my proj", args[6])
 	}
-	if !strings.Contains(args[6], "-ilc") && !strings.Contains(args[6], "-lc") {
-		t.Errorf("command arg %q should run through the user's login shell", args[6])
+	if !strings.Contains(args[6], "-lc") {
+		t.Errorf("command arg %q should run through a non-interactive login shell", args[6])
 	}
 	_ = joined
 
@@ -397,11 +397,11 @@ func TestCreateSessionReportsImmediateExit(t *testing.T) {
 	}
 }
 
-func TestPiCommandLineUsesInteractiveLoginShell(t *testing.T) {
+func TestPiCommandLineUsesLoginShell(t *testing.T) {
 	t.Setenv("SHELL", "/bin/zsh")
 	cmd := piCommandLine("/opt/pi", "my session")
-	if !strings.Contains(cmd, "-ilc") {
-		t.Errorf("zsh should use -ilc: %s", cmd)
+	if !strings.Contains(cmd, "-lc") || strings.Contains(cmd, "-ilc") {
+		t.Errorf("should use non-interactive login shell -lc: %s", cmd)
 	}
 	if !strings.Contains(cmd, "/opt/pi") || !strings.Contains(cmd, "my session") {
 		t.Errorf("command should contain pi path and session name: %s", cmd)

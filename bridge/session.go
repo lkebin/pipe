@@ -233,23 +233,21 @@ func loginShell() string {
 	return "/bin/sh"
 }
 
-// piCommandLine builds the command tmux runs for a new session. tmux runs a
-// plain `-c` non-interactive shell when given a shell-command, which does NOT
-// load ~/.zshrc (nvm PATH, API keys, proxies, ...). Launching pi through the
-// user's interactive login shell restores the same environment the user gets
-// in a terminal.
+// piCommandLine builds the command tmux runs for a new session.
+//
+// tmux runs a plain `-c` non-interactive shell for a shell-command, which for
+// zsh only reads ~/.zshenv (no ~/.zprofile, no ~/.zshrc). We use a
+// non-interactive *login* shell (`-lc`) instead: it sources the environment
+// files (~/.zshenv + ~/.zprofile for zsh, ~/.profile for sh/bash) so PATH,
+// node, API keys and proxies are available, while skipping interactive-only
+// ~/.zshrc (prompt, plugins, aliases) that would only slow down or add noise
+// to background sessions.
 func piCommandLine(pi, sessionName string) string {
 	cmd := "exec " + shellQuote(pi)
 	if sessionName != "" {
 		cmd += " --name " + shellQuote(sessionName)
 	}
-	sh := loginShell()
-	switch filepath.Base(sh) {
-	case "zsh", "bash", "fish":
-		return shellQuote(sh) + " -ilc " + shellQuote(cmd)
-	default:
-		return shellQuote(sh) + " -lc " + shellQuote(cmd)
-	}
+	return shellQuote(loginShell()) + " -lc " + shellQuote(cmd)
 }
 
 // createSession starts a detached tmux session running pi in cwd.
