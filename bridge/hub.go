@@ -208,6 +208,34 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 				cl.sendMsg(&Message{Type: "usage", SessionID: c.sessionID, Usage: m.Usage})
 			}
 		}
+	case "models":
+		if c.sessionID == "" {
+			return
+		}
+		for cl := range h.clients {
+			if h.subs[cl][c.sessionID] {
+				cl.sendMsg(&Message{Type: "models", SessionID: c.sessionID, ReqID: m.ReqID, Current: m.Current, Models: m.Models})
+			}
+		}
+	case "model_changed":
+		if c.sessionID == "" {
+			return
+		}
+		for cl := range h.clients {
+			if h.subs[cl][c.sessionID] {
+				cl.sendMsg(&Message{Type: "model_changed", SessionID: c.sessionID, ReqID: m.ReqID, Provider: m.Provider, ModelID: m.ModelID})
+			}
+		}
+	case "error":
+		// Extension-reported error (e.g. set_model failed); route to subscribers.
+		if c.sessionID == "" {
+			return
+		}
+		for cl := range h.clients {
+			if h.subs[cl][c.sessionID] {
+				cl.sendMsg(&Message{Type: "error", SessionID: c.sessionID, ReqID: m.ReqID, Error: m.Error})
+			}
+		}
 	case "meta":
 		if m.Session != nil {
 			if meta, ok := h.meta[c.sessionID]; ok {
@@ -305,6 +333,12 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 		}
 	case "close_session":
 		delete(h.subs[c], m.SessionID)
+	case "list_models", "set_model":
+		if ext, ok := h.extensions[m.SessionID]; ok {
+			ext.sendMsg(&Message{Type: m.Type, SessionID: m.SessionID, ReqID: m.ReqID, Provider: m.Provider, ModelID: m.ModelID})
+		} else {
+			c.sendMsg(&Message{Type: "error", ReqID: m.ReqID, SessionID: m.SessionID, Error: "session not connected"})
+		}
 	case "prompt", "steer", "followup", "abort", "compact", "reload", "name":
 		if ext, ok := h.extensions[m.SessionID]; ok {
 			ext.sendMsg(&Message{Type: m.Type, SessionID: m.SessionID, Message: m.Message, Images: m.Images})

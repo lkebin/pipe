@@ -458,6 +458,68 @@ export default function (pi: ExtensionAPI) {
 				try { pi.setSessionName(msg.message); } catch (e) { log("setSessionName failed:", String(e)); }
 				break;
 			}
+			case "list_models": {
+				if (!ctxRef || !meta) break;
+				const sid = (meta as any).id;
+				try {
+					const scoped = Array.isArray(ctxRef.scopedModels) ? ctxRef.scopedModels : [];
+					const raw: any[] = scoped.length > 0
+						? scoped.map((s: any) => s?.model).filter(Boolean)
+						: (ctxRef.modelRegistry?.getAvailable?.() ?? []);
+					const seen = new Set<string>();
+					const models: any[] = [];
+					for (const m of raw) {
+						if (!m || !m.provider || !m.id) continue;
+						const key = `${m.provider}/${m.id}`;
+						if (seen.has(key)) continue;
+						seen.add(key);
+						models.push({
+							provider: m.provider,
+							id: m.id,
+							name: m.name ?? m.id,
+							contextWindow: typeof m.contextWindow === "number" ? m.contextWindow : 0,
+							reasoning: !!m.reasoning,
+						});
+					}
+					const cur = ctxRef.model;
+					send({
+						type: "models",
+						sessionID: sid,
+						reqId: msg.reqId,
+						current: cur ? `${cur.provider}/${cur.id}` : null,
+						models,
+					});
+				} catch (e) {
+					send({ type: "error", sessionID: sid, reqId: msg.reqId, error: "list_models failed: " + String(e) });
+				}
+				break;
+			}
+			case "set_model": {
+				if (!ctxRef || !meta) break;
+				const sid = (meta as any).id;
+				const provider = typeof msg.provider === "string" ? msg.provider : "";
+				const modelId = typeof msg.modelId === "string" ? msg.modelId : "";
+				try {
+					const m = provider && modelId ? ctxRef.modelRegistry?.find?.(provider, modelId) : undefined;
+					if (!m) {
+						send({ type: "error", sessionID: sid, reqId: msg.reqId, error: `model not found: ${provider}/${modelId}` });
+						break;
+					}
+					log("set model:", `${provider}/${modelId}`);
+					pi.setModel(m).then((ok: boolean) => {
+						if (ok) {
+							send({ type: "model_changed", sessionID: sid, reqId: msg.reqId, provider, modelId });
+						} else {
+							send({ type: "error", sessionID: sid, reqId: msg.reqId, error: `no credentials for provider ${provider}` });
+						}
+					}).catch((e: any) => {
+						send({ type: "error", sessionID: sid, reqId: msg.reqId, error: "set_model failed: " + String(e) });
+					});
+				} catch (e) {
+					send({ type: "error", sessionID: sid, reqId: msg.reqId, error: "set_model failed: " + String(e) });
+				}
+				break;
+			}
 		}
 	};
 

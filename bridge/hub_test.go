@@ -526,3 +526,47 @@ func TestUsageBroadcastAndCachedOnOpen(t *testing.T) {
 		t.Fatalf("unexpected get_usage: %v", req)
 	}
 }
+
+func TestModelCommandsRouted(t *testing.T) {
+	env := newTestEnv(t)
+	ext := env.dialExtension(t, "s1")
+	cl := env.dialClient(t)
+	cl.send(map[string]any{"type": "open_session", "sessionID": "s1"})
+
+	cl.send(map[string]any{"type": "list_models", "sessionID": "s1", "reqId": "m1"})
+	got := ext.expect("list_models")
+	if got["sessionID"] != "s1" || got["reqId"] != "m1" {
+		t.Fatalf("extension got %v, want list_models s1/m1", got)
+	}
+	ext.send(map[string]any{"type": "models", "reqId": "m1", "current": "p/a",
+		"models": []map[string]any{{"provider": "p", "id": "a", "name": "A", "contextWindow": 1000, "reasoning": true}}})
+	reply := cl.expect("models")
+	if reply["reqId"] != "m1" || reply["current"] != "p/a" {
+		t.Fatalf("clients got %v", reply)
+	}
+
+	cl.send(map[string]any{"type": "set_model", "sessionID": "s1", "reqId": "m2", "provider": "p", "modelId": "b"})
+	got = ext.expect("set_model")
+	if got["provider"] != "p" || got["modelId"] != "b" || got["reqId"] != "m2" {
+		t.Fatalf("extension got %v, want set_model p/b m2", got)
+	}
+	ext.send(map[string]any{"type": "model_changed", "reqId": "m2", "provider": "p", "modelId": "b"})
+	reply = cl.expect("model_changed")
+	if reply["reqId"] != "m2" || reply["modelId"] != "b" {
+		t.Fatalf("clients got %v", reply)
+	}
+
+	ext.send(map[string]any{"type": "error", "reqId": "m3", "error": "no credentials for provider p"})
+	reply = cl.expect("error")
+	if reply["reqId"] != "m3" || reply["error"] != "no credentials for provider p" {
+		t.Fatalf("clients got %v", reply)
+	}
+
+	// Offline session → requester gets an error with reqId.
+	cl2 := env.dialClient(t)
+	cl2.send(map[string]any{"type": "list_models", "sessionID": "nope", "reqId": "m4"})
+	reply = cl2.expect("error")
+	if reply["reqId"] != "m4" || reply["error"] != "session not connected" {
+		t.Fatalf("clients got %v", reply)
+	}
+}

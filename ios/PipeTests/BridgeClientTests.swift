@@ -267,6 +267,36 @@ final class BridgeClientTests: XCTestCase {
 		XCTAssertEqual(got?.path, "/Users/x")
 	}
 
+	func testListModelsAndSetModel() {
+		let c = BridgeClient()
+		send(c, ["type": "hello_ack"])
+		c.openSession("s1")
+
+		var list: ModelList?
+		c.listModels(sessionID: "s1") { if case .success(let l) = $0 { list = l } }
+		let req = c.sentForTesting.last { ($0["type"] as? String) == "list_models" }
+		XCTAssertEqual(req?["sessionID"] as? String, "s1")
+		send(c, ["type": "models", "reqId": req?["reqId"] as? String ?? "", "current": "p/a",
+		          "models": [["provider": "p", "id": "a", "name": "A", "contextWindow": 1000, "reasoning": true]]])
+		XCTAssertEqual(list?.current, "p/a")
+		XCTAssertEqual(list?.models.first?.key, "p/a")
+		XCTAssertEqual(list?.models.first?.displayName, "A")
+
+		var ok = false
+		c.setModel(sessionID: "s1", provider: "p", modelID: "b") { if case .success = $0 { ok = true } }
+		let setReq = c.sentForTesting.last { ($0["type"] as? String) == "set_model" }
+		XCTAssertEqual(setReq?["provider"] as? String, "p")
+		XCTAssertEqual(setReq?["modelId"] as? String, "b")
+		send(c, ["type": "model_changed", "reqId": setReq?["reqId"] as? String ?? ""])
+		XCTAssertTrue(ok)
+
+		var err: String?
+		c.setModel(sessionID: "s1", provider: "p", modelID: "c") { if case .failure(let e) = $0 { err = e.message } }
+		let setReq2 = c.sentForTesting.last { ($0["type"] as? String) == "set_model" }
+		send(c, ["type": "error", "reqId": setReq2?["reqId"] as? String ?? "", "error": "no credentials for provider p"])
+		XCTAssertEqual(err, "no credentials for provider p")
+	}
+
 	// MARK: - wss
 
 	func testBridgeURLUsesWSS() {

@@ -55,6 +55,21 @@ struct DirListing: Equatable {
 	var dirs: [String]
 }
 
+struct ModelInfo: Decodable, Equatable, Hashable {
+	var provider: String
+	var id: String
+	var name: String?
+	var contextWindow: Int?
+	var reasoning: Bool?
+	var key: String { "\(provider)/\(id)" }
+	var displayName: String { (name?.isEmpty == false) ? (name ?? id) : id }
+}
+
+struct ModelList: Equatable {
+	var current: String?
+	var models: [ModelInfo]
+}
+
 /// Error text from a bridge one-shot request (dirs / mkdir / create_session).
 struct BridgeRequestError: Error, Equatable {
 	let message: String
@@ -104,6 +119,8 @@ final class BridgeClient: ObservableObject {
 	private var pendingDirs: [String: (Result<DirListing, BridgeRequestError>) -> Void] = [:]
 	private var pendingMkdirs: [String: (Result<String, BridgeRequestError>) -> Void] = [:]
 	private var pendingCreate: [String: (Result<String, BridgeRequestError>) -> Void] = [:]
+	private var pendingModels: [String: (Result<ModelList, BridgeRequestError>) -> Void] = [:]
+	private var pendingSetModel: [String: (Result<Void, BridgeRequestError>) -> Void] = [:]
 	private var pendingTimers: [String: Timer] = [:]
 	/// Timeout for one-shot requests so slow/stalled bridges never leave the UI spinning.
 	var requestTimeout: TimeInterval = 10
@@ -437,6 +454,34 @@ final class BridgeClient: ObservableObject {
 		send(req)
 	}
 
+	func listModels(sessionID: String, completion: @escaping (Result<ModelList, BridgeRequestError>) -> Void) {
+		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
+		let reqId = UUID().uuidString
+		pendingModels[reqId] = completion
+		startTimeout(reqId) { [weak self] in
+			guard let self else { return }
+			self.pendingTimers.removeValue(forKey: reqId)
+			guard let cb = self.pendingModels.removeValue(forKey: reqId) else { return }
+			cb(.failure(BridgeRequestError(message: "Request timed out")))
+		}
+		send(["type": "list_models", "sessionID": sessionID, "reqId": reqId])
+	}
+
+	func setModel(sessionID: String, provider: String, modelID: String,
+	              completion: @escaping (Result<Void, BridgeRequestError>) -> Void) {
+		guard state == .connected else { completion(.failure(BridgeRequestError(message: "Not connected"))); return }
+		let reqId = UUID().uuidString
+		pendingSetModel[reqId] = completion
+		startTimeout(reqId) { [weak self] in
+			guard let self else { return }
+			self.pendingTimers.removeValue(forKey: reqId)
+			guard let cb = self.pendingSetModel.removeValue(forKey: reqId) else { return }
+			cb(.failure(BridgeRequestError(message: "Request timed out")))
+		}
+		send(["type": "set_model", "sessionID": sessionID, "reqId": reqId,
+		      "provider": provider, "modelId": modelID])
+	}
+
 	private func startTimeout(_ reqId: String, onTimeout: @escaping () -> Void) {
 		let t = Timer.scheduledTimer(withTimeInterval: requestTimeout, repeats: false) { _ in
 			Task { @MainActor in onTimeout() }
@@ -456,6 +501,10 @@ final class BridgeClient: ObservableObject {
 		mkdirs.values.forEach { $0(.failure(err)) }
 		let creates = pendingCreate; pendingCreate.removeAll()
 		creates.values.forEach { $0(.failure(err)) }
+		let models = pendingModels; pendingModels.removeAll()
+		models.values.forEach { $0(.failure(err)) }
+		let sets = pendingSetModel; pendingSetModel.removeAll()
+		sets.values.forEach { $0(.failure(err)) }
 		pendingTimers.values.forEach { $0.invalidate() }
 		pendingTimers.removeAll()
 		pendingHistory.removeAll()
@@ -773,6 +822,19 @@ final class BridgeClient: ObservableObject {
 			finishRequest(reqId)
 			guard let cb = pendingCreate.removeValue(forKey: reqId) else { break }
 			cb(.success(obj["tmux"] as? String ?? ""))
+		case "models":
+			guard let reqId = obj["reqId"] as? String else { break }
+			finishRequest(reqId)
+			guard let cb = pendingModels.removeValue(forKey: reqId) else { break }
+			let arr = obj["models"] ?? []
+			let data = try? JSONSerialization.data(withJSONObject: arr)
+			let decoded = (try? JSONDecoder().decode([ModelInfo].self, from: data ?? Data())) ?? []
+			cb(.success(ModelList(current: obj["current"] as? String, models: decoded)))
+		case "model_changed":
+			guard let reqId = obj["reqId"] as? String else { break }
+			finishRequest(reqId)
+			guard let cb = pendingSetModel.removeValue(forKey: reqId) else { break }
+			cb(.success(()))
 		case "error":
 			let msg = obj["error"] as? String ?? "error"
 			if let reqId = obj["reqId"] as? String {
@@ -781,6 +843,8 @@ final class BridgeClient: ObservableObject {
 				if let cb = pendingDirs.removeValue(forKey: reqId) { cb(.failure(err)); break }
 				if let cb = pendingMkdirs.removeValue(forKey: reqId) { cb(.failure(err)); break }
 				if let cb = pendingCreate.removeValue(forKey: reqId) { cb(.failure(err)); break }
+				if let cb = pendingModels.removeValue(forKey: reqId) { cb(.failure(err)); break }
+				if let cb = pendingSetModel.removeValue(forKey: reqId) { cb(.failure(err)); break }
 			}
 			// Failed history request: release the pending entry, keep the chat.
 			if let reqId = obj["reqId"] as? String, pendingHistory.removeValue(forKey: reqId) != nil {

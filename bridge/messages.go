@@ -47,6 +47,10 @@ type Message struct {
 	Name      string          `json:"name,omitempty"`
 	Dirs      []DirEntry      `json:"dirs,omitempty"`
 	Tmux      string          `json:"tmux,omitempty"`
+	Models    json.RawMessage `json:"models,omitempty"`
+	Current   string          `json:"current,omitempty"`
+	Provider  string          `json:"provider,omitempty"`
+	ModelID   string          `json:"modelId,omitempty"`
 }
 
 // DirEntry is one subdirectory name in a list_dirs response.

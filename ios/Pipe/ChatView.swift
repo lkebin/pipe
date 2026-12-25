@@ -22,6 +22,8 @@ struct ChatView: View {
 	@State private var showFileImporter = false
 	@State private var showAttachmentMenu = false
 	@State private var showUsagePopover = false
+	@State private var showModelPicker = false
+	@State private var modelPickerQuery = ""
 	@State private var showScrollToBottom = false
 	@State private var visibleIDs: Set<String> = []
 	@State private var viewportHeight: CGFloat = 800
@@ -124,6 +126,22 @@ struct ChatView: View {
 					.foregroundStyle(.secondary)
 			}
 			Divider()
+			if let model = liveSession.model, !model.isEmpty {
+				Text("Model: \(model)")
+					.font(.caption)
+					.foregroundStyle(.secondary)
+					.accessibilityIdentifier("currentModelLabel")
+			}
+			Button {
+				showUsagePopover = false
+				modelPickerQuery = ""
+				showModelPicker = true
+			} label: {
+				Label("Change model…", systemImage: "cpu")
+					.frame(maxWidth: .infinity)
+			}
+			.buttonStyle(.bordered)
+			.accessibilityIdentifier("changeModelFromUsage")
 			Button {
 				showUsagePopover = false
 				client.compact()
@@ -289,6 +307,10 @@ struct ChatView: View {
 			}
 		}
 		.safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
+		.sheet(isPresented: $showModelPicker) {
+			ModelPickerView(sessionID: session.id, initialQuery: modelPickerQuery)
+				.environmentObject(client)
+		}
 		.navigationTitle("")
 		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
@@ -422,6 +444,7 @@ struct ChatView: View {
 
 
 	private static let commands: [(cmd: String, hint: String)] = [
+		("/model", "Change model"),
 		("/compact", "Summarize context"),
 		("/reload", "Reload extensions"),
 		("/name", "Rename session"),
@@ -453,6 +476,7 @@ struct ChatView: View {
 			let cmd = String(parts[0]).lowercased()
 			let rest = parts.count > 1 ? String(parts[1]) : ""
 			switch cmd {
+			case "/model": modelPickerQuery = rest; showModelPicker = true
 			case "/compact": client.compact(rest)
 			case "/reload": client.reloadExtensions()
 			case "/name": client.setName(rest)
