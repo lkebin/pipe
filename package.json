@@ -1,5 +1,5 @@
 {
-  "name": "pi-pipe",
+  "name": "@lkebin/pi-pipe",
   "version": "0.1.0",
   "description": "pi extension that bridges live pi sessions to pipe-bridge (Pipe iOS app)",
   "keywords": ["pi-package", "pi", "pipe", "ios", "bridge"],
