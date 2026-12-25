@@ -16,12 +16,12 @@ var (
 	tmuxBinOverride string
 )
 
-func homeRoot() string {
+func homeRoot() (string, error) {
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return "/"
+	if err != nil || home == "" || !filepath.IsAbs(home) {
+		return "", errors.New("home directory is not set (HOME)")
 	}
-	return home
+	return home, nil
 }
 
 func insideHome(real, homeReal string) bool {
@@ -31,7 +31,11 @@ func insideHome(real, homeReal string) bool {
 // resolveInsideHome resolves p ("" = $HOME) to a real absolute path and ensures
 // it stays within $HOME after symlink resolution.
 func resolveInsideHome(p string) (string, error) {
-	homeReal, err := filepath.EvalSymlinks(homeRoot())
+	home, err := homeRoot()
+	if err != nil {
+		return "", err
+	}
+	homeReal, err := filepath.EvalSymlinks(home)
 	if err != nil {
 		return "", fmt.Errorf("resolve home: %w", err)
 	}
@@ -133,7 +137,7 @@ func findBinary(override, name string) (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	home := homeRoot()
+	home, _ := homeRoot()
 	for _, d := range []string{
 		filepath.Join(home, ".local/bin"),
 		filepath.Join(home, ".pi/agent/bin"),

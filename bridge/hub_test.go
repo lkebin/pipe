@@ -26,7 +26,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		if err != nil {
 			return
 		}
-		c := newConn(ws, hub)
+		c := newConn(ws, hub, "")
 		c.readPump()
 	})
 	srv := httptest.NewServer(mux)

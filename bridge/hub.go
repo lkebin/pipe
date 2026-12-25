@@ -24,9 +24,19 @@ type Hub struct {
 	pending      map[string]pendingHistory  // reqId -> requester for in-flight get_history
 	pendingOrder []string                   // FIFO order of pending reqIds (legacy fallback)
 	seq          uint64                     // monotonic counter for server-assigned reqIds
+	offlineGen   map[string]int             // invalidates stale offline-grace timers
 	offlineGrace time.Duration              // how long an offline session stays listed
+	authTimeout  time.Duration              // first-frame deadline for new connections
 	pingInterval time.Duration              // websocket liveness probe interval (0 = disabled)
 	pingTimeout  time.Duration              // how long to wait for a pong
+}
+
+// connInfo returns the connection's role/session under the hub lock (for logs
+// outside the hub's critical sections).
+func (h *Hub) connInfo(c *Conn) (role, session string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return c.role, c.sessionID
 }
 
 func (h *Hub) pingConfig() (interval, timeout time.Duration) {
@@ -43,6 +53,7 @@ type pendingHistory struct {
 func newHub(token string) *Hub {
 	return &Hub{
 		token:        token,
+		offlineGen:   make(map[string]int),
 		extensions:   make(map[string]*Conn),
 		clients:      make(map[*Conn]struct{}),
 		subs:         make(map[*Conn]map[string]bool),
@@ -51,6 +62,7 @@ func newHub(token string) *Hub {
 		pending:      make(map[string]pendingHistory),
 		pendingOrder: nil,
 		offlineGrace: 8 * time.Second,
+		authTimeout:  10 * time.Second,
 		pingInterval: 20 * time.Second,
 		pingTimeout:  8 * time.Second,
 	}
@@ -106,6 +118,15 @@ func (h *Hub) handleExtension(c *Conn, m *Message) {
 	case "register":
 		if m.Session == nil {
 			return
+		}
+		// Re-registering under a new session ID must not leave the old mapping
+		// pointing at this (still alive, later closed) connection.
+		if old := c.sessionID; old != "" && old != m.Session.ID {
+			if h.extensions[old] == c {
+				delete(h.extensions, old)
+				delete(h.usage, old)
+				delete(h.meta, old)
+			}
 		}
 		c.sessionID = m.Session.ID
 		h.extensions[c.sessionID] = c
@@ -255,8 +276,15 @@ func (h *Hub) handleClient(c *Conn, m *Message) {
 			reqID = fmt.Sprintf("srv-%d", h.seq)
 		}
 		if ext, ok := h.extensions[m.SessionID]; ok {
+			_, dup := h.pending[reqID]
+			if !dup && len(h.pending) >= 1024 {
+				c.sendMsg(&Message{Type: "error", ReqID: reqID, SessionID: m.SessionID, Error: "too many pending requests"})
+				return
+			}
+			if !dup {
+				h.pendingOrder = append(h.pendingOrder, reqID)
+			}
 			h.pending[reqID] = pendingHistory{conn: c, session: m.SessionID}
-			h.pendingOrder = append(h.pendingOrder, reqID)
 			ext.sendMsg(&Message{Type: "get_history", SessionID: m.SessionID, Limit: m.Limit, Before: m.Before, ReqID: reqID})
 		} else {
 			// Extension offline — no history available (bridge caches nothing).
@@ -340,10 +368,17 @@ func (h *Hub) disconnect(c *Conn) {
 				meta.Status = "offline"
 				h.meta[c.sessionID] = meta
 				// Prune shortly after disconnect unless the extension reconnects.
+				// The generation guards against an earlier timer firing after a
+				// quick disconnect→reconnect→disconnect sequence.
 				sid := c.sessionID
+				h.offlineGen[sid]++
+				gen := h.offlineGen[sid]
 				time.AfterFunc(h.offlineGrace, func() {
 					h.mu.Lock()
 					defer h.mu.Unlock()
+					if h.offlineGen[sid] != gen {
+						return
+					}
 					if m, ok := h.meta[sid]; ok && m.Status == "offline" && h.extensions[sid] == nil {
 						delete(h.meta, sid)
 						h.broadcastSessions()

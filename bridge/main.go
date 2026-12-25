@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -60,8 +61,14 @@ func loadOrCreateConfig() config {
 			return c
 		}
 	}
+	if _, err := os.Stat(path); err == nil {
+		logger.Warn("config unreadable or empty; generating a new token (clients must re-pair)",
+			"component", "config", "path", path)
+	}
 	buf := make([]byte, 24)
-	rand.Read(buf)
+	if _, err := rand.Read(buf); err != nil {
+		fatal("generate token failed", "component", "config", "err", err)
+	}
 	c := config{Token: hex.EncodeToString(buf)}
 	if err := writeConfig(path, c); err != nil {
 		fatal("write config failed", "component", "config", "path", path, "err", err)
@@ -104,16 +111,24 @@ func main() {
 		MinVersion:   tls.VersionTLS12,
 	}
 
-	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-			InsecureSkipVerify: true, // allow any origin (local tool)
-		})
+	connSlots := make(chan struct{}, 256)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case connSlots <- struct{}{}:
+			defer func() { <-connSlots }()
+		default:
+			http.Error(w, "too many connections", http.StatusServiceUnavailable)
+			return
+		}
+		// Default same-origin check applies when an Origin header is present;
+		// the iOS app and pi extension send none.
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
 		if err != nil {
 			logger.Warn("ws accept failed", "component", "conn", "remote", r.RemoteAddr, "err", err)
 			return
 		}
-		c := newConn(ws, hub)
-		c.remote = r.RemoteAddr
+		c := newConn(ws, hub, r.RemoteAddr)
 		logger.Debug("ws accepted", "component", "conn", "remote", c.remote)
 		c.readPump()
 	})
@@ -165,7 +180,12 @@ func main() {
 			}
 		}
 	}
-	if err := http.Serve(ln, nil); err != nil {
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	if err := srv.Serve(ln); err != nil {
 		stopBonjour()
 		fatal("serve failed", "component", "main", "err", err)
 	}

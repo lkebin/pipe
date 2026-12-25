@@ -9,7 +9,8 @@ import (
 // $XDG_CONFIG_HOME/pipe, or ~/.config/pipe when XDG_CONFIG_HOME is unset/empty.
 func configDir() string {
 	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
+	if base == "" || !filepath.IsAbs(base) {
+		// XDG spec: relative paths in XDG_CONFIG_HOME must be ignored.
 		home, _ := os.UserHomeDir()
 		base = filepath.Join(home, ".config")
 	}

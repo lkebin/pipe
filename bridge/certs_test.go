@@ -120,7 +120,7 @@ func TestTLSListenerHandshake(t *testing.T) {
 		if err != nil {
 			return
 		}
-		newConn(ws, hub).readPump()
+		newConn(ws, hub, "").readPump()
 	})
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
 		Certificates: []tls.Certificate{cert},
