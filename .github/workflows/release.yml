@@ -52,6 +52,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TAP_DISPATCH_TOKEN }}
         run: |
-          gh api repos/lkebin/homebrew-tap/dispatches \
-            -f event_type=formula-release \
-            -f client_payload='{"formula":"pipe-bridge"}'
+          printf '%s' '{"event_type":"formula-release","client_payload":{"formula":"pipe-bridge"}}' \
+            | gh api repos/lkebin/homebrew-tap/dispatches --input -
