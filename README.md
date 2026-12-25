@@ -15,7 +15,7 @@ brew tap lkebin/tap && brew install lkebin/tap/pipe-bridge
 brew services start lkebin/tap/pipe-bridge
 
 # pi extension
-pi install npm:@lkebin/pi-pipe@0.1.0
+pi install npm:@lkebin/pi-pipe@0.1.3
 ```
 
 Configuration lives in `$XDG_CONFIG_HOME/pipe/bridge.json` (default `~/.config/pipe/bridge.json`); the extension and bridge read the same token from there. Override with `PIPE_BRIDGE_URL` / `PIPE_BRIDGE_TOKEN`.
