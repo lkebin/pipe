@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func jsonMarshal(v any) ([]byte, error) { return json.Marshal(v) }
@@ -201,14 +200,11 @@ func TestCreateSessionValidationAndSpawn(t *testing.T) {
 		t.Error("file cwd should error")
 	}
 
-	// missing tmux falls back to spawning pi directly (tested separately below);
-	// with no pi either it must fail.
-	piBinOverride = filepath.Join(dir, "nope-pi")
+	// missing tmux binary
 	tmuxBinOverride = filepath.Join(dir, "nope")
 	if _, err := createSession(work, ""); err == nil {
-		t.Error("missing both tmux and pi should error")
+		t.Error("missing tmux should error")
 	}
-	piBinOverride = fakePi
 	tmuxBinOverride = fakeTmux
 	// empty name → pipe-<sequence>
 	_ = os.Remove(argsFile)
@@ -350,48 +346,5 @@ func TestSessionCommandsOverWS(t *testing.T) {
 	m = cl.expect("error")
 	if m["reqId"] != "r5" || m["error"] == "" {
 		t.Errorf("error = %v", m)
-	}
-}
-
-func TestCreateSessionWithoutTmuxSpawnsPiDirectly(t *testing.T) {
-	home := setupHome(t, "work")
-	dir := t.TempDir()
-	argsFile := filepath.Join(dir, "args.txt")
-	cwdFile := filepath.Join(dir, "cwd.txt")
-	fakePi := filepath.Join(dir, "pi")
-	script := "#!/bin/sh\npwd > " + cwdFile + "\nprintf '%s\\n' \"$@\" > " + argsFile + "\nexit 0\n"
-	if err := os.WriteFile(fakePi, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	piBinOverride = fakePi
-	tmuxBinOverride = filepath.Join(dir, "no-tmux")
-	t.Cleanup(func() { tmuxBinOverride = ""; piBinOverride = "" })
-
-	work := filepath.Join(home, "work")
-	name, err := createSession(work, "direct name")
-	if err != nil {
-		t.Fatalf("createSession without tmux: %v", err)
-	}
-	if name != "direct" {
-		t.Errorf("name = %q, want \"direct\"", name)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, err := os.Stat(argsFile); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("fake pi was not started")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	raw, _ := os.ReadFile(argsFile)
-	args := strings.TrimSpace(string(raw))
-	if args != "--mode\nrpc\n--name\ndirect name" {
-		t.Errorf("pi args = %q, want --mode rpc + --name + direct name", args)
-	}
-	cwd, _ := os.ReadFile(cwdFile)
-	if strings.TrimSpace(string(cwd)) != work {
-		t.Errorf("pi cwd = %q, want %q", strings.TrimSpace(string(cwd)), work)
 	}
 }
