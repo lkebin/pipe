@@ -27,3 +27,15 @@ Configuration lives in `$XDG_CONFIG_HOME/pipe/bridge.json` (default `~/.config/p
 - `ios/` — SwiftUI app
 - `docs/` — design specs and plans
 - `Makefile` — dev helpers (`make build`, `make test-go`, `make test-unit`, `make test-ios`)
+
+## Local development
+
+```sh
+# bridge: build + run as a user LaunchAgent pointing at the repo binary
+make dev-service-install      # stops the Homebrew service first
+make dev-service-restart      # rebuild + restart after code changes
+make dev-service-logs
+
+# pi extension: load the repo directly via pi's local package support
+make install-ext              # pi install $(pwd)
+```

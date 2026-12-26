@@ -23,10 +23,15 @@ CONFIG_DIR   := $(if $(XDG_CONFIG_HOME),$(XDG_CONFIG_HOME),$(HOME)/.config)/pipe
 CONFIG       := $(CONFIG_DIR)/bridge.json
 PIPE_LOG     := $(CONFIG_DIR)/pi-pipe.log
 
+DEV_LABEL    := cn.liukebin.pipe-bridge.dev
+DEV_PLIST    := $(HOME)/Library/LaunchAgents/$(DEV_LABEL).plist
+DEV_LOG      := $(HOME)/Library/Logs/pipe-bridge-dev.log
+
 .DEFAULT_GOAL := help
 .PHONY: help build build-bridge build-ios ios-project run-bridge icon icon-check \
         install-ext uninstall-ext install-ios launch-ios run-ios test-ios token logs dev clean \
-        ios-device ios-release ios-install ios-adhoc test-go test-unit test
+        ios-device ios-release ios-install ios-adhoc test-go test-unit test \
+        dev-service-install dev-service-restart dev-service-uninstall dev-service-logs
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -59,15 +64,34 @@ run-bridge: build-bridge ## Run bridge in the foreground (wss; pass TLS_CERT=...
 
 ## —— Extension ——
 
-install-ext: ## Symlink pi-pipe into pi's global extensions dir (installs npm deps on first run)
-	@mkdir -p $(dir $(EXT_DST))
+install-ext: ## Install this repo as a local pi package (pi loads the extension from here)
 	@test -d $(CURDIR)/node_modules/undici || (cd $(CURDIR) && npm install --silent)
-	@ln -sf $(CURDIR)/$(EXT_SRC) $(EXT_DST)
-	@echo "installed $(EXT_DST) -> $(CURDIR)/$(EXT_SRC)"
+	@rm -f $(EXT_DST) # drop legacy symlink installs to avoid double-loading
+	@pi remove git:github.com/lkebin/pipe >/dev/null 2>&1 || true
+	@pi install $(CURDIR)
 	@echo "reload pi (/reload) or start a new pi session to activate"
 
-uninstall-ext: ## Remove the pi-pipe extension symlink
-	@rm -f $(EXT_DST) && echo "removed $(EXT_DST)"
+uninstall-ext: ## Remove the local pi package (and legacy symlink)
+	@rm -f $(EXT_DST)
+	@pi remove $(CURDIR) >/dev/null 2>&1 || true
+	@echo "removed local pi-pipe package"
+
+## —— Local dev bridge service (LaunchAgent pointing at the repo binary) ——
+
+dev-service-install: build-bridge ## Install+start a LaunchAgent running $(BRIDGE_BIN) (stops Homebrew service)
+	@LISTEN=$(LISTEN) bash tools/install-dev-service.sh
+
+dev-service-restart: build-bridge ## Rebuild and restart the local dev bridge service
+	@launchctl kickstart -k gui/$$(id -u)/$(DEV_LABEL)
+	@echo "restarted $(DEV_LABEL)"
+
+dev-service-uninstall: ## Stop and remove the local dev bridge service
+	@launchctl bootout gui/$$(id -u)/$(DEV_LABEL) >/dev/null 2>&1 || true
+	@rm -f $(DEV_PLIST)
+	@echo "stopped and removed $(DEV_LABEL)"
+
+dev-service-logs: ## Tail the local dev bridge service log
+	@tail -f $(DEV_LOG)
 
 ## —— iOS run ——
 
